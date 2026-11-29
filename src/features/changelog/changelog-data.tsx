@@ -15,6 +15,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '0.36.1',
+    date: 'November 29, 2026',
+    items: [
+      <><strong>Fixed</strong> &mdash; Saving a shared cloud project no longer undoes a change made to its members or its history at the same moment. A save used to write the whole project back, so a member the owner had just removed came back, a member an invitation had just added was dropped, and an account id replaced when that account was deleted was written back into the project&apos;s history. A save now writes only what you changed, plus one line in the change log, in a transaction that starts again if the project changed on the server meanwhile. Members, owner, origin and creation date are never written by a save.</>,
+      <><strong>Fixed</strong> &mdash; When a save of a new project failed partway, sending it again no longer re-creates that project, which dropped any member added in between and reset its change log.</>,
+      <><strong>Fixed</strong> &mdash; A save that failed because you were offline is sent again by itself: after 2 seconds, then 4, 8 and 16, then every 30 seconds, and at once when the browser is back online. Your changes stay on screen and a later edit is sent with them, so nothing is lost while the page stays open; closing it while still offline loses unsent changes, as before.</>,
+      <><strong>Changed</strong> &mdash; Editing a cloud project while offline now shows &ldquo;Cloud sync error: Service temporarily unavailable&rdquo; in Settings &rarr; Storage, a few seconds after the edit, and it clears once the change is saved. Before, an offline save could wait without a word until the connection came back. A save the security rules refuse is not retried on a timer; it goes again with your next change, as before.</>,
+      <><strong>Internal</strong> &mdash; Phase 2 of a cloud save runs in one <code>runTransaction</code> with a <code>tx.update</code> limited to the save&apos;s own fields (<code>projectUpdateFields</code>); phase 1 reports the projects it created (<code>onNewProjectsCommitted</code>) so a failed phase 2 keeps them in the baseline. Transient save failures are retried on a timer and on <code>online</code>. Eight test fakes whose <code>runTransaction</code> did nothing now run a real one (<code>src/test/fakeRunTransaction.ts</code>); left as stubs, 99 existing tests failed. No Firestore rules change.</>,
+      <><strong>Note</strong> &mdash; Tested in 2,959 automated tests in 147 files, all passing (2,945 before). Fourteen are new; each was seen to fail on version 0.36.0, apart from three controls, and each change was undone on its own to see its tests fail. Also checked once against the Firestore emulator with the production security rules, using test data only.</>,
+    ],
+  },
+  {
     version: '0.36.0',
     date: 'November 27, 2026',
     items: [

@@ -15,15 +15,19 @@ import type { AppData } from '../../types/app';
 
 const fake = vi.hoisted(() => {
   type Data = Record<string, unknown>;
-  type Write = { via: 'batch' | 'setDoc' | 'deleteDoc'; op: 'set' | 'delete'; path: string; data?: Data };
+  type Write = { via: 'batch' | 'transaction' | 'setDoc' | 'deleteDoc'; op: 'set' | 'delete'; path: string; data?: Data; update?: boolean };
   type Constraint = { field: string; op: string; value: unknown };
   const state = {
     docs: new Map<string, Data>(),
     writes: [] as Write[],
     commits: 0,
     reads: [] as string[],
-    // One-shot: the next batch commit awaits this before it applies (and may reject).
+    // One-shot: the next commit, of a batch or of a transaction's attempt,
+    // awaits this before it applies (and may reject).
     commitHook: null as null | (() => Promise<void>),
+    // While set, every commit rejects with what it returns (a transaction's
+    // retries included); a null return lets the commit through.
+    failCommits: null as null | ((ops: Write[]) => unknown),
     // Runs inside every read, before it resolves.
     readHook: null as null | ((path: string) => void),
     listeners: [] as { path: string; error: (err: unknown) => void; unsub: ReturnType<typeof vi.fn> }[],
@@ -43,6 +47,20 @@ const fake = vi.hoisted(() => {
   const read = (path: string) => {
     state.reads.push(path);
     state.readHook?.(path);
+  };
+  /** A batch's or a transaction attempt's writes, all or nothing. */
+  const applyCommit = async (ops: Write[]) => {
+    const hook = state.commitHook;
+    state.commitHook = null;
+    if (hook) await hook();
+    const failure = state.failCommits?.(ops);
+    if (failure) throw failure;
+    state.commits++;
+    for (const w of ops) {
+      state.writes.push(w);
+      if (w.op === 'set') state.docs.set(w.path, structuredClone(w.data!));
+      else state.docs.delete(w.path);
+    }
   };
   class Timestamp {
     constructor(private readonly ms: number) {}
@@ -80,17 +98,7 @@ const fake = vi.hoisted(() => {
       return {
         set: (ref: { path: string }, data: Data) => { ops.push({ via: 'batch', op: 'set', path: ref.path, data }); },
         delete: (ref: { path: string }) => { ops.push({ via: 'batch', op: 'delete', path: ref.path }); },
-        commit: async () => {
-          const hook = state.commitHook;
-          state.commitHook = null;
-          if (hook) await hook();
-          state.commits++;
-          for (const w of ops) {
-            state.writes.push(w);
-            if (w.op === 'set') state.docs.set(w.path, structuredClone(w.data!));
-            else state.docs.delete(w.path);
-          }
-        },
+        commit: () => applyCommit(ops),
       };
     },
     onSnapshot: (q: { path: string }, _next: unknown, error: (err: unknown) => void) => {
@@ -99,13 +107,27 @@ const fake = vi.hoisted(() => {
       return unsub;
     },
     deleteField: () => ({ deleteField: true }),
-    runTransaction: vi.fn(),
     Timestamp,
   };
-  return { state, api };
+  return { state, api, applyCommit, read };
 });
 
-vi.mock('firebase/firestore', () => fake.api);
+vi.mock('firebase/firestore', async () => {
+  const { fakeRunTransaction } = await import('../../../test/fakeRunTransaction');
+  const { state } = fake;
+  return {
+    ...fake.api,
+    runTransaction: fakeRunTransaction({
+      read: async (path) => {
+        fake.read(path);
+        return state.docs.has(path) ? structuredClone(state.docs.get(path)) : undefined;
+      },
+      current: (path) => state.docs.get(path),
+      commit: (ops) => fake.applyCommit(ops.map((o) => ({ via: 'transaction' as const, ...o }))),
+      isDeleteField: (v) => !!v && typeof v === 'object' && (v as { deleteField?: unknown }).deleteField === true,
+    }),
+  };
+});
 
 vi.mock('../../../lib/firebase', () => ({
   auth: fake.state.auth,
@@ -167,6 +189,7 @@ describe('FirestoreGanttStorageServiceImpl — sync behaviour', () => {
     s.listeners.length = 0;
     s.commits = 0;
     s.commitHook = null;
+    s.failCommits = null;
     s.readHook = null;
     s.auth.currentUser = { uid: 'u1' };
     s.revoke = null;
@@ -497,11 +520,13 @@ describe('FirestoreGanttStorageServiceImpl — sync behaviour', () => {
     it('keeps a failed save and sends it at the next unload', async () => {
       seedProject('p1', 'Alpha');
       const loaded = (await service.loadAppData())!;
-      fake.state.commitHook = () => Promise.reject(coded('unavailable'));
+      // Every attempt fails: the transaction retries a transient failure itself.
+      fake.state.failCommits = () => coded('unavailable');
       await service.saveAppData(renamed(loaded, 'p1', 'Renamed'));
       await flushSave();
       expect(projectWrites('p1')).toEqual([]);
 
+      fake.state.failCommits = null;
       window.dispatchEvent(new Event('pagehide'));
       await vi.advanceTimersByTimeAsync(0);
 
@@ -518,7 +543,10 @@ describe('FirestoreGanttStorageServiceImpl — sync behaviour', () => {
       await flushSave(); // the save of 'Older' is now waiting on its commit
 
       await service.saveAppData(renamed(loaded, 'p1', 'Newer'));
+      fake.state.failCommits = () => coded('unavailable'); // its retries fail too
       inFlight.reject(coded('unavailable'));
+      await vi.advanceTimersByTimeAsync(0);
+      fake.state.failCommits = null;
       await flushSave();
 
       expect(projectWrites('p1').map((w) => w.data?.name)).toEqual(['Newer']);
@@ -533,8 +561,10 @@ describe('FirestoreGanttStorageServiceImpl — sync behaviour', () => {
       await flushSave();
 
       fake.state.auth.currentUser = { uid: 'u2' };
+      fake.state.failCommits = () => coded('unavailable'); // its retries fail too
       inFlight.reject(coded('unavailable'));
       await vi.advanceTimersByTimeAsync(0);
+      fake.state.failCommits = null;
       // Switch back only so that a wrongly kept save would get as far as the
       // store, where this test can see it; its own user check stops it otherwise.
       fake.state.auth.currentUser = { uid: 'u1' };
@@ -607,6 +637,7 @@ describe('FirestoreGanttStorageServiceImpl — no save before a load', () => {
     s.listeners.length = 0;
     s.commits = 0;
     s.commitHook = null;
+    s.failCommits = null;
     s.readHook = null;
     s.auth.currentUser = { uid: 'u1' };
     s.docs.set('ganttapp_settings/u1', { preparedBy: 'Cloud Person', showTodayLine: false });
@@ -720,7 +751,7 @@ describe('FirestoreGanttStorageServiceImpl — no save before a load', () => {
   it('does not clear a failed save’s report when a later load succeeds', async () => {
     seedProject('p1', 'Alpha');
     const loaded = (await service.loadAppData())!;
-    fake.state.commitHook = () => Promise.reject(coded('unavailable'));
+    fake.state.failCommits = () => coded('unavailable');
     await service.saveAppData(renamed(loaded, 'p1', 'Renamed'));
     await flushSave();
     await service.loadAppData();
@@ -861,6 +892,7 @@ describe('FirestoreGanttStorageServiceImpl — new projects, revokes and snapsho
     s.listeners.length = 0;
     s.commits = 0;
     s.commitHook = null;
+    s.failCommits = null;
     s.readHook = null;
     s.auth.currentUser = { uid: 'u1' };
     revoked.length = 0;
@@ -874,6 +906,139 @@ describe('FirestoreGanttStorageServiceImpl — new projects, revokes and snapsho
     window.removeEventListener('ganttapp:project-revoked', onRevoked);
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  // G1b (v0.36.1): a save whose phase 1 created a project and whose phase 2
+  // then failed left the baseline without that project, so the next save
+  // created it again: a full set() that dropped every member added since and
+  // reset its change log.
+  describe('G1b: a project created by a save that then failed is not created again', () => {
+    it('keeps a member added after the failure, and writes the project\'s release, when the save is sent again', async () => {
+      seedProject('p1', 'Alpha');
+      const loaded = (await service.loadAppData())!;
+      // Phase 1 (a batch) commits; phase 2 (the transaction) fails, every attempt.
+      fake.state.failCommits = (ops) => (ops.some((o) => o.via === 'transaction') ? coded('unavailable') : null);
+      const withP9 = withProject(loaded, 'p9');
+      const release = { id: 'r9', projectId: 'p9', name: 'R9', startDate: '2026-01-01', earlyFinishDate: '2026-02-01', lateFinishDate: '2026-03-01' };
+      await service.saveAppData({ ...withP9, releases: [release] });
+      await flushSave();
+      expect(fake.state.docs.has('ganttapp_projects/p9')).toBe(true);
+      expect(fake.state.docs.has('ganttapp_projects/p9/releases/r9')).toBe(false);
+
+      // An invitation adds a member to the new project meanwhile.
+      const p9 = fake.state.docs.get('ganttapp_projects/p9') as { members: Record<string, string> };
+      p9.members.u3 = 'editor';
+      fake.state.failCommits = null;
+      await service.flushPendingWrites();
+
+      expect((fake.state.docs.get('ganttapp_projects/p9') as { members: Record<string, string> }).members)
+        .toEqual({ u1: 'owner', u3: 'editor' });
+      expect(projectWrites('p9').map(action)).toEqual(['create']);
+      expect(fake.state.docs.has('ganttapp_projects/p9/releases/r9')).toBe(true);
+    });
+  });
+
+  // R3 (William, 2026-11-29): a save that fails while offline may say so, but
+  // only if it is kept and sent again by itself, so that no change is lost.
+  describe('a failed save is sent again by itself', () => {
+    const name = () => (fake.state.docs.get('ganttapp_projects/p1') as { name: string }).name;
+    const errors = () => onSaveResult.mock.calls.filter(([m]) => m !== null).length;
+
+    it('sends a save that failed offline again after 2 seconds, and clears the error', async () => {
+      seedProject('p1', 'Alpha');
+      const loaded = (await service.loadAppData())!;
+      fake.state.failCommits = () => coded('unavailable');
+      await service.saveAppData(renamed(loaded, 'p1', 'Renamed'));
+      await flushSave();
+      expect(name()).toBe('Alpha');
+      expect(onSaveResult.mock.calls).toEqual([['Service temporarily unavailable. Please try again later.']]);
+
+      fake.state.failCommits = null;
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(name()).toBe('Renamed');
+      expect(onSaveResult.mock.calls.at(-1)).toEqual([null]);
+    });
+
+    it('waits twice as long after each failure', async () => {
+      seedProject('p1', 'Alpha');
+      const loaded = (await service.loadAppData())!;
+      fake.state.failCommits = () => coded('unavailable');
+      await service.saveAppData(renamed(loaded, 'p1', 'Renamed'));
+      await flushSave();
+      expect(errors()).toBe(1);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(errors()).toBe(2); // the first retry, 2 s after the failure
+      await vi.advanceTimersByTimeAsync(3_900);
+      expect(errors()).toBe(2); // the second waits 4 s
+      await vi.advanceTimersByTimeAsync(100);
+      expect(errors()).toBe(3);
+    });
+
+    it('sends it at once when the browser is back online', async () => {
+      seedProject('p1', 'Alpha');
+      const loaded = (await service.loadAppData())!;
+      fake.state.failCommits = () => coded('unavailable');
+      await service.saveAppData(renamed(loaded, 'p1', 'Renamed'));
+      await flushSave();
+      fake.state.failCommits = null;
+
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(name()).toBe('Renamed');
+    });
+
+    it('loses no edit made while offline: the save that finally lands carries every one', async () => {
+      seedProject('p1', 'Alpha');
+      const loaded = (await service.loadAppData())!;
+      fake.state.failCommits = () => coded('unavailable');
+      const first = renamed(loaded, 'p1', 'Renamed');
+      await service.saveAppData(first);
+      await flushSave();
+      // A second edit while still offline: its save fails too.
+      const second: AppData = { ...first, projects: first.projects.map((p) => ({ ...p, finishDate: '2026-12-31' })) };
+      await service.saveAppData(second);
+      await flushSave();
+      expect(name()).toBe('Alpha');
+
+      fake.state.failCommits = null;
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fake.state.docs.get('ganttapp_projects/p1')).toMatchObject({ name: 'Renamed', finishDate: '2026-12-31' });
+      expect(onSaveResult.mock.calls.at(-1)).toEqual([null]);
+    });
+
+    it('does not retry a refusal by the rules on a timer; it stays queued for the next save', async () => {
+      seedProject('p1', 'Alpha');
+      const loaded = (await service.loadAppData())!;
+      fake.state.failCommits = () => coded('permission-denied', 'Missing or insufficient permissions.');
+      await service.saveAppData(renamed(loaded, 'p1', 'Renamed'));
+      await flushSave();
+      fake.state.failCommits = null;
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(name()).toBe('Alpha');
+
+      window.dispatchEvent(new Event('pagehide'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(name()).toBe('Renamed');
+    });
+
+    it('stops retrying once disposed', async () => {
+      seedProject('p1', 'Alpha');
+      const loaded = (await service.loadAppData())!;
+      fake.state.failCommits = () => coded('unavailable');
+      await service.saveAppData(renamed(loaded, 'p1', 'Renamed'));
+      await flushSave();
+      service.dispose();
+      fake.state.failCommits = null;
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(name()).toBe('Alpha');
+    });
   });
 
   describe('B: no listener before the project is confirmed', () => {

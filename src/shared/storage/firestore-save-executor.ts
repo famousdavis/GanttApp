@@ -3,13 +3,13 @@
 // See LICENSE file in the project root for full license text.
 
 // Firestore save executor — extracted from FirestoreGanttStorageServiceImpl.
-// Handles 2-phase batch commits and diff-based saves.
+// Handles the two-phase commit (a batch, then a transaction) and diff-based saves.
 
 import type { AppData } from '../types/app';
 import type { Project, Release } from '../types/models';
-import type { FirestoreProjectMeta } from '../types/firestore';
-import type { Firestore, WriteBatch } from 'firebase/firestore';
-import { doc, getDoc, writeBatch } from 'firebase/firestore';
+import type { ChangeLogEntry, FirestoreProjectMeta } from '../types/firestore';
+import type { Firestore, Transaction } from 'firebase/firestore';
+import { deleteField, doc, runTransaction, writeBatch } from 'firebase/firestore';
 import {
   projectToFirestoreMeta,
   releaseToFirestore,
@@ -76,8 +76,8 @@ interface Phase2 {
   uid: string;
   prev: AppData;
   data: AppData;
-  batch: WriteBatch;
-  skipped?: ViewerSkip[];
+  tx: Transaction;
+  skipped: ViewerSkip[];
 }
 
 function contentChanged(prev: Project, curr: Project): boolean {
@@ -109,69 +109,160 @@ function releaseWrites(prev: AppData, data: AppData, projectId: string) {
 
 function writeReleases(ctx: Phase2, projectId: string, writes: ReturnType<typeof releaseWrites>): void {
   writes.sets.forEach(({ release, index }) => {
-    ctx.batch.set(doc(ctx.db, `ganttapp_projects/${projectId}/releases/${release.id}`), releaseToFirestore(release, index));
+    ctx.tx.set(doc(ctx.db, `ganttapp_projects/${projectId}/releases/${release.id}`), releaseToFirestore(release, index));
   });
   writes.deletes.forEach(id => {
-    ctx.batch.delete(doc(ctx.db, `ganttapp_projects/${projectId}/releases/${id}`));
+    ctx.tx.delete(doc(ctx.db, `ganttapp_projects/${projectId}/releases/${id}`));
   });
 }
 
 /**
- * Phase 2's writes for a project that existed before this save: an update of
- * its document when its content or order changed, then its releases. Under a
- * project this user may only view, none (R45, R48): the rules refuse a
- * viewer's write, and a refused write fails the whole batch and, queued
- * again, every later save. Instead the project is reported as skipped.
+ * The fields of a project document a save writes when it updates one: the
+ * content this user edits, its order, and the change log. Never `owner`,
+ * `members`, `_originRef` or `createdAt`: those are written once, at create,
+ * and after that only by sharing and by the admin tool. An update that wrote
+ * them from its own read could put back a member removed, or an account's id
+ * scrubbed, between that read and the write, or drop a member added meanwhile.
+ * A cleared work week or set of labels is deleted from the document, as the
+ * full set() this replaces did by leaving it out.
  */
-async function writeExistingProject(ctx: Phase2, project: Project, projectIndex: number): Promise<void> {
+export function projectUpdateFields(
+  project: Project,
+  order: number,
+  changeLog: ChangeLogEntry[]
+): Record<string, unknown> {
+  const hasWorkDays = !!project.workDays && project.workDays.length > 0;
+  const hasLabels = !!project.legendLabels && Object.keys(project.legendLabels).length > 0;
+  return {
+    name: project.name,
+    finishDate: project.finishDate ? project.finishDate : null,
+    order,
+    workDays: hasWorkDays ? project.workDays : deleteField(),
+    legendLabels: hasLabels ? project.legendLabels : deleteField(),
+    schemaVersion: 1,
+    updatedAt: new Date().toISOString(),
+    _changeLog: changeLog,
+  };
+}
+
+/** What phase 2 does for one project that existed before this save. */
+interface ExistingPlan {
+  project: Project;
+  index: number;
+  changed: boolean;
+  metaChanged: boolean;
+  releases: ReturnType<typeof releaseWrites>;
+  /** The document is read: for an update, or for the role in a project this user does not own. */
+  read: boolean;
+}
+
+/** Null when nothing about the project changed. */
+function planExisting(ctx: Phase2, project: Project, index: number): ExistingPlan | null {
   const prevIndex = ctx.prev.projects.findIndex(p => p.id === project.id);
   const changed = contentChanged(ctx.prev.projects[prevIndex], project);
-  const metaChanged = changed || prevIndex !== projectIndex;
+  const metaChanged = changed || prevIndex !== index;
   const releases = releaseWrites(ctx.prev, ctx.data, project.id);
-  if (!metaChanged && releases.sets.length === 0 && releases.deletes.length === 0) return;
+  if (!metaChanged && releases.sets.length === 0 && releases.deletes.length === 0) return null;
+  // An owner may write anything, so a project this user owns is read only
+  // for an update.
+  const read = metaChanged || project.owner !== ctx.uid;
+  return { project, index, changed, metaChanged, releases, read };
+}
 
-  const projectRef = doc(ctx.db, `ganttapp_projects/${project.id}`);
-  // The live document: its members and change log for an update, and this
-  // user's role in a project they do not own. An owner may write anything,
-  // so a project this user owns is read only for an update. A read the rules
-  // refuse (the project deleted, or this user removed) fails the save, as the
-  // refused write would.
-  const owned = project.owner === ctx.uid;
-  const existingSnap = metaChanged || !owned ? await getDoc(projectRef) : null;
-  const existingMeta = existingSnap?.exists() ? (existingSnap.data() as FirestoreProjectMeta) : null;
-  if (!owned && existingMeta?.members?.[ctx.uid] === 'viewer') {
-    ctx.skipped?.push({
+/**
+ * Phase 2's writes for a project that existed before this save, from the
+ * document as this transaction read it: an update when its content or order
+ * changed, then its releases. Under a project this user may only view, none
+ * (R45, R48): the rules refuse a viewer's write, and a refused write fails
+ * the whole save and, queued again, every later one. Instead the project is
+ * reported as skipped.
+ */
+function writeExistingProject(ctx: Phase2, plan: ExistingPlan, existingMeta: FirestoreProjectMeta | null): void {
+  const { project } = plan;
+  if (project.owner !== ctx.uid && existingMeta?.members?.[ctx.uid] === 'viewer') {
+    ctx.skipped.push({
       projectId: project.id,
-      contentChanged: changed,
-      releaseIds: [...releases.sets.map(s => s.release.id), ...releases.deletes],
+      contentChanged: plan.changed,
+      releaseIds: [...plan.releases.sets.map(s => s.release.id), ...plan.releases.deletes],
     });
     return;
   }
-
-  if (metaChanged && existingMeta) {
-    // Keep the stored members and change log.
-    const updated = projectToFirestoreMeta(project, ctx.uid, existingMeta, projectIndex);
-    updated._changeLog = appendChangeLogEntry(updated._changeLog ?? [], {
+  if (plan.metaChanged && existingMeta) {
+    const changeLog = appendChangeLogEntry(existingMeta._changeLog ?? [], {
       timestamp: new Date().toISOString(),
       uid: ctx.uid,
       action: 'update',
       target: `project:${project.id}`,
     });
-    ctx.batch.set(projectRef, updated);
+    ctx.tx.update(doc(ctx.db, `ganttapp_projects/${project.id}`), projectUpdateFields(project, plan.index, changeLog));
   }
-  writeReleases(ctx, project.id, releases);
+  writeReleases(ctx, project.id, plan.releases);
 }
 
 /**
- * Execute a diff-based save to Firestore using 2-phase batch commits.
+ * Phase 2, run as one transaction, so each project document it updates is
+ * the one the server holds when the write lands: a change made meanwhile by
+ * anyone (another device, the project's owner, the admin tool) makes
+ * Firestore run it again on a fresh read rather than write over that change.
+ * Every read comes first, as a transaction requires. A read the rules refuse
+ * (the project deleted, or this user removed) fails the save, as the refused
+ * write would. Returns the projects it skipped.
+ */
+async function runPhase2(
+  db: Firestore,
+  uid: string,
+  data: AppData,
+  prev: AppData,
+  newProjectIds: Set<string>,
+  tx: Transaction
+): Promise<ViewerSkip[]> {
+  const ctx: Phase2 = { db, uid, prev, data, tx, skipped: [] };
+  const plans = data.projects.map((project, index) =>
+    newProjectIds.has(project.id) ? null : planExisting(ctx, project, index));
+  const metas = await Promise.all(plans.map(async (plan) => {
+    if (!plan?.read) return null;
+    const snap = await tx.get(doc(db, `ganttapp_projects/${plan.project.id}`));
+    return snap.exists() ? (snap.data() as FirestoreProjectMeta) : null;
+  }));
+
+  data.projects.forEach((project, index) => {
+    const plan = plans[index];
+    // Created in phase 1 by this user, its owner: only its releases are left.
+    if (newProjectIds.has(project.id)) writeReleases(ctx, project.id, releaseWrites(prev, data, project.id));
+    else if (plan) writeExistingProject(ctx, plan, metas[index]);
+  });
+
+  const currProjectIdSet = new Set(data.projects.map(p => p.id));
+  prev.projects.forEach(({ id }) => {
+    // Subcollections (releases, snapshots) are not deleted with the
+    // document: they become orphaned but harmless.
+    if (!currProjectIdSet.has(id)) tx.delete(doc(db, `ganttapp_projects/${id}`));
+  });
+
+  if (settingsChanged(prev, data)) {
+    tx.set(doc(db, `ganttapp_settings/${uid}`), appDataToUserSettings(data));
+  }
+  return ctx.skipped;
+}
+
+/**
+ * Execute a diff-based save to Firestore in two phases.
  *
- * Phase 1: Create new project documents (must exist before subcollection writes,
- *          because subcollection security rules use get() on the parent).
- * Phase 2: All other operations (updates, releases, deletions, settings).
+ * Phase 1: Create new project documents, in a batch committed first: the
+ *          rules of a project's releases read the project document as it
+ *          was before the write that adds them, so it must already exist.
+ * Phase 2: All other operations (updates, releases, deletions, settings), in
+ *          one transaction (see runPhase2).
  *
  * `lastSavedState` is what the cloud held at the last load or save. It is
  * required: against nothing, every project would be written as new (a full
  * set() with only this user as a member) and every setting overwritten.
+ *
+ * `onNewProjectsCommitted` is told which projects phase 1 created once its
+ * commit succeeds, so that a caller whose phase 2 then fails can count them
+ * as held by the cloud. Otherwise the next save, compared with a baseline
+ * that lacks them, would create them again: a full set() that drops every
+ * member added since and resets the change log (G1b).
  *
  * Nothing is written under a project this user may only view; each such
  * project with a change is pushed onto `skipped`, when given. A project
@@ -185,69 +276,36 @@ export async function executeFirestoreSave(
   uid: string,
   data: AppData,
   lastSavedState: AppData,
-  skipped?: ViewerSkip[]
+  skipped?: ViewerSkip[],
+  onNewProjectsCommitted?: (projects: Project[]) => void
 ): Promise<AppData> {
   const prev = lastSavedState;
-
-  // Determine what changed
   const prevProjectIdList = prev.projects.map(p => p.id);
-  const currProjectIdSet = new Set(data.projects.map(p => p.id));
-
-  // Identify new projects — these must be committed first
   const newProjectIds = new Set<string>();
 
   // Phase 1: Commit new project documents so they exist for subcollection rules.
   const newProjectBatch = writeBatch(db);
-  let hasNewProjects = false;
-
   data.projects.forEach((project, projectIndex) => {
-    if (!prevProjectIdList.includes(project.id)) {
-      newProjectIds.add(project.id);
-      hasNewProjects = true;
-      const projectRef = doc(db, `ganttapp_projects/${project.id}`);
-      const meta = projectToFirestoreMeta(project, uid, undefined, projectIndex);
-      meta._changeLog = appendChangeLogEntry([], {
-        timestamp: new Date().toISOString(),
-        uid,
-        action: 'create',
-        target: `project:${project.id}`,
-      });
-      newProjectBatch.set(projectRef, meta);
-    }
+    if (prevProjectIdList.includes(project.id)) return;
+    newProjectIds.add(project.id);
+    const meta = projectToFirestoreMeta(project, uid, undefined, projectIndex);
+    meta._changeLog = appendChangeLogEntry([], {
+      timestamp: new Date().toISOString(),
+      uid,
+      action: 'create',
+      target: `project:${project.id}`,
+    });
+    newProjectBatch.set(doc(db, `ganttapp_projects/${project.id}`), meta);
   });
 
-  if (hasNewProjects) {
+  if (newProjectIds.size > 0) {
     await newProjectBatch.commit();
+    onNewProjectsCommitted?.(data.projects.filter(p => newProjectIds.has(p.id)));
   }
 
-  // Phase 2: All other operations (updates, releases, deletions, settings).
-  const ctx: Phase2 = { db, uid, prev, data, batch: writeBatch(db), skipped };
-
-  for (let projectIndex = 0; projectIndex < data.projects.length; projectIndex++) {
-    const project = data.projects[projectIndex];
-    if (newProjectIds.has(project.id)) {
-      // Created in phase 1 by this user, its owner: only its releases are left.
-      writeReleases(ctx, project.id, releaseWrites(prev, data, project.id));
-    } else {
-      await writeExistingProject(ctx, project, projectIndex);
-    }
-  }
-
-  // Handle project deletions
-  prevProjectIdList.forEach(prevId => {
-    if (!currProjectIdSet.has(prevId)) {
-      ctx.batch.delete(doc(db, `ganttapp_projects/${prevId}`));
-      // Note: subcollections (releases, snapshots) are not auto-deleted by Firestore
-      // They become orphaned but harmless; a cleanup function can handle this later
-    }
-  });
-
-  // Save user settings if changed
-  if (settingsChanged(prev, data)) {
-    const settingsRef = doc(db, `ganttapp_settings/${uid}`);
-    ctx.batch.set(settingsRef, appDataToUserSettings(data));
-  }
-
-  await ctx.batch.commit();
+  // Phase 2. Firestore may run the function more than once; only the last
+  // run's skips are the save's.
+  const phase2Skipped = await runTransaction(db, (tx) => runPhase2(db, uid, data, prev, newProjectIds, tx));
+  skipped?.push(...phase2Skipped);
   return structuredClone(data);
 }

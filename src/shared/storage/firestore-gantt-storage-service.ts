@@ -10,7 +10,7 @@
 import type { GanttStorageService, StorageMode } from '../types/storage';
 import type { AppData } from '../types/app';
 import type { Snapshot } from '../types/snapshots';
-import type { Release } from '../types/models';
+import type { Project, Release } from '../types/models';
 import type {
   FirestoreProjectMeta,
   FirestoreRelease,
@@ -57,6 +57,23 @@ import { SnapshotsNotLoadedError } from './snapshots-not-loaded';
 
 const DEBOUNCE_MS = 200; // v0.27.0 (Pass 3, D1): reduced from 500ms
 
+// A save that failed for a reason that passes (offline, a timeout, a
+// transaction that kept meeting other writes) is tried again by itself: after
+// RETRY_FIRST_MS, doubling each time to RETRY_MAX_MS, and at once when the
+// browser says it is back online. Its data stays queued meanwhile, and a newer
+// edit replaces it, so nothing is lost while the tab is open.
+const RETRY_FIRST_MS = 2_000;
+const RETRY_MAX_MS = 30_000;
+const RETRYABLE_CODES = new Set([
+  'unavailable', 'deadline-exceeded', 'aborted', 'resource-exhausted', 'internal', 'unknown', 'cancelled',
+]);
+
+/** A save failure that passes by itself. A refusal by the rules does not, and is not retried on a timer. */
+export function isRetryableSaveError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && RETRYABLE_CODES.has(code);
+}
+
 type ReleaseCallback = (releases: Release[], snapshot: QuerySnapshot) => void;
 
 /** A save between its capture and its settlement. */
@@ -64,6 +81,8 @@ interface InFlightSave {
   data: AppData;
   /** The projects the listener's error path pruned while this save was in flight (D). */
   pruned: Set<string>;
+  /** The projects its phase 1 created, once that commit succeeded (G1b). */
+  created: Project[];
   settled: Promise<void>;
 }
 
@@ -73,6 +92,16 @@ interface DeferredListener {
   callback: ReleaseCallback;
   /** Stops the listener once it has started. */
   stop: (() => void) | null;
+}
+
+/**
+ * `state` with these projects added, as phase 1 created them, when it does
+ * not hold them already. Their releases are not added: phase 1 writes none.
+ */
+function withCreatedProjects(state: AppData, created: Project[]): AppData {
+  const held = new Set(state.projects.map(p => p.id));
+  const added = created.filter(p => !held.has(p.id));
+  return added.length === 0 ? state : { ...state, projects: [...state.projects, ...added] };
 }
 
 /** `data` without these projects and their releases. */
@@ -134,6 +163,9 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
   private unsubscribers: (() => void)[] = [];
   private beforeUnloadHandler: (() => void) | null = null;
   private pageHideHandler: (() => void) | null = null; // v0.27.0 (Pass 3, D2)
+  private onlineHandler: (() => void) | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryAttempts = 0;
   private disposed = false;
   private onSaveResult?: (error: string | null) => void;
   // Every save between its capture and its settlement. Two can be in flight
@@ -174,9 +206,16 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
         this.executeSave().catch(() => {});
       }
     };
+    // Back online: a queued save waiting for its retry goes now.
+    this.onlineHandler = () => {
+      if (!this.pendingData || !this.retryTimer) return;
+      this.clearRetry();
+      this.executeSave().catch(() => {});
+    };
     if (typeof window !== 'undefined') {
       window.addEventListener('beforeunload', this.beforeUnloadHandler);
       window.addEventListener('pagehide', this.pageHideHandler);
+      window.addEventListener('online', this.onlineHandler);
     }
   }
 
@@ -580,6 +619,7 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
       this.debounceTimer = null;
     }
     this.pendingData = null;
+    this.clearRetry();
   }
 
   dispose(): void {
@@ -615,7 +655,12 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
         window.removeEventListener('pagehide', this.pageHideHandler);
         this.pageHideHandler = null;
       }
+      if (this.onlineHandler) {
+        window.removeEventListener('online', this.onlineHandler);
+        this.onlineHandler = null;
+      }
     }
+    this.clearRetry();
 
     this.lastSavedState = null;
     this.lastLoad = null;
@@ -782,15 +827,19 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     const save: InFlightSave = {
       data,
       pruned: new Set(),
+      created: [],
       settled: new Promise<void>((resolve) => { settle = resolve; }),
     };
     this.inFlight.add(save);
     try {
       const skipped: ViewerSkip[] = [];
-      const saved = await executeFirestoreSave(this.db, this.uid, data, baseline, skipped);
+      const saved = await executeFirestoreSave(
+        this.db, this.uid, data, baseline, skipped, (created) => { save.created = created; },
+      );
       // D: what the cloud holds after this save, less what was pruned meanwhile.
       this.lastSavedState = withoutProjects(saved, save.pruned);
       this.lastLoad = null; // the baseline is now this save's
+      this.retryAttempts = 0;
       this.startDeferred();
       // Clears any prior surfaced error after a successful recovery save,
       // unless the save skipped a viewer's own change (R53).
@@ -809,10 +858,42 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
         // D: without the projects pruned while it was in flight.
         this.pendingData = withoutProjects(data, save.pruned);
       }
+      this.adoptCreated(save);
+      if (this.pendingData && isRetryableSaveError(error)) this.scheduleRetry();
       this.report(message);
     } finally {
       this.inFlight.delete(save);
       settle();
+    }
+  }
+
+  /**
+   * G1b: the projects a failed save's phase 1 did create are in the cloud
+   * now, so the baseline holds them and the next save updates them rather
+   * than creating them again over whatever has changed since.
+   */
+  private adoptCreated(save: InFlightSave): void {
+    if (save.created.length === 0 || !this.lastSavedState || this.disposed) return;
+    const created = save.created.filter(p => !save.pruned.has(p.id));
+    this.lastSavedState = withCreatedProjects(this.lastSavedState, created);
+    this.lastLoad = null; // the baseline is no longer that load's
+  }
+
+  /** The queued save, tried again after a wait that doubles each time (see RETRY_FIRST_MS). */
+  private scheduleRetry(): void {
+    if (this.disposed || this.retryTimer) return;
+    const delay = Math.min(RETRY_FIRST_MS * Math.pow(2, this.retryAttempts), RETRY_MAX_MS);
+    this.retryAttempts += 1;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      this.executeSave().catch(() => {});
+    }, delay);
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
     }
   }
 

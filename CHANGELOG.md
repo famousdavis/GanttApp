@@ -1,5 +1,24 @@
 # Change Log
 
+## Version 0.36.1 (2026-11-29)
+
+### Fixed
+
+- **Saving a shared cloud project no longer undoes a change made to its members or its history at the same moment.** A save read the project, then wrote all of it back, including its members, owner, origin and change log. A change made in between was lost: a member the owner had just removed came back, a member an invitation had just added was dropped, and an account id replaced when that account was deleted was written back into the project's history. A save now writes only what you changed (the name, finish date, work week, legend labels and order) plus one line in the change log, and does so in a transaction: if the project changes on the server after the save has read it, the save starts again from the new version. Members, owner, origin and creation date are never written by a save.
+- **When a save of a new project failed partway, sending it again no longer re-creates that project.** The project had been created, but the next attempt created it again, which dropped any member added in between and reset its change log. It is now updated instead.
+- **A save that failed because you were offline is sent again by itself.** It is tried again after 2 seconds, then after 4, 8 and 16, and then every 30 seconds, and at once when the browser says it is back online. Your changes stay on screen meanwhile, and a later edit is sent with them, so nothing is lost while the page stays open (closing the page while still offline loses unsent changes, as before).
+
+### Changed: what you see offline
+
+- **Editing a cloud project while offline now shows "Cloud sync error: Service temporarily unavailable" in Settings → Storage, a few seconds after the edit,** and the message clears once the change has been saved. Before, an offline save could wait without a word until the connection came back. A save the security rules refuse is not retried on a timer; it is sent again with your next change, as before.
+
+### Internal
+
+- **`firestore-save-executor.ts`:** phase 2 of a save (project updates, releases, project deletes and settings) runs in one `runTransaction`, with every read first and a `tx.update` limited to the save's own fields (new `projectUpdateFields`); a cleared work week or set of labels is removed with `deleteField()`. Phase 1 (new projects) is still a batch committed first, and a new `onNewProjectsCommitted` callback tells the cloud service which projects it created, so a failed phase 2 leaves them in the save baseline. No Firestore rules change: every field the update writes is already allowed, and owner and members are never in it.
+- **`firestore-gantt-storage-service.ts`:** a failed save whose error is transient (`unavailable`, `deadline-exceeded`, `aborted`, `resource-exhausted`, `internal`, `unknown`, `cancelled`) is retried on a timer (2 s, doubling to 30 s) and on the browser's `online` event; the timer stops on dispose and on cancel.
+- **Test fakes:** eight in-memory Firestore fakes stubbed `runTransaction` as a function that did nothing. They now run a real one (new `src/test/fakeRunTransaction.ts`) that follows the SDK: reads before writes, a document changed since it was read aborts the attempt and runs it again, and transient failures are retried up to 5 times. With the stubs left in place, 99 existing tests failed.
+- **Tested in 2,959 automated tests in 147 files, all passing (2,945 before).** New: seven tests that land a change on the server between a save's read and its write (`firestore-save-executor.residual.test.ts`), and seven for the new-project retry and the automatic retry (`firestore-gantt-storage-service.sync.test.ts`). Each was seen to fail on version 0.36.0, apart from three controls that pass there by design, and each change was undone on its own to see its tests fail. Also checked once against the Firestore emulator with the production security rules, using test data only.
+
 ## Version 0.36.0 (2026-11-27)
 
 ### Changed: the About page

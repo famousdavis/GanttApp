@@ -130,14 +130,17 @@ const fake = vi.hoisted(() => {
     },
     serverTimestamp: () => 'server-timestamp',
     deleteField: () => ({ deleteField: true }),
-    runTransaction: async () => {},
     Timestamp: class Timestamp { toMillis() { return 0; } },
   };
   const auth = { currentUser: { uid: 'u1' } };
   return { config, state, api, auth };
 });
 
-vi.mock('firebase/firestore', () => fake.api);
+// A real transaction over this fake (v0.36.1): the save's phase 2 runs in one.
+vi.mock('firebase/firestore', async () => {
+  const { transactionOverFake } = await import('../../test/fakeRunTransaction');
+  return { ...fake.api, runTransaction: transactionOverFake(fake.api, fake.state.docs) };
+});
 
 vi.mock('firebase/auth', () => {
   class GoogleAuthProvider { addScope() {} }

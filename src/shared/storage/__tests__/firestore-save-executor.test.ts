@@ -4,12 +4,14 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-// A recording stand-in for the three firebase/firestore calls the executor
-// makes. Each writeBatch() gets its own number, so tests can tell the
-// new-project batch (committed first) from the batch that carries everything
-// else. `stored` holds the project documents getDoc() finds.
+// A recording stand-in for the firebase/firestore calls the executor makes.
+// The new-project batch and the phase-2 transaction each get their own
+// number, so tests can tell the batch (committed first) from the transaction
+// that carries everything else. `stored` holds the project documents a read
+// finds; a transaction's reads go through the same getDoc mock. An update is
+// logged with the fields the executor passed, not the document they make.
 const fs = vi.hoisted(() => {
-  const log: { batch: number; op: 'set' | 'delete' | 'commit'; path?: string; data?: Record<string, unknown> }[] = [];
+  const log: { batch: number; op: 'set' | 'update' | 'delete' | 'commit'; path?: string; data?: Record<string, unknown> }[] = [];
   const stored = new Map<string, Record<string, unknown>>();
   let batches = 0;
   return {
@@ -24,6 +26,7 @@ const fs = vi.hoisted(() => {
 vi.mock('firebase/firestore', () => ({
   doc: (_db: unknown, path: string) => ({ path }),
   getDoc: (ref: { path: string }) => fs.getDoc(ref),
+  deleteField: () => ({ deleteField: true }),
   writeBatch: () => {
     const batch = fs.nextBatch();
     return {
@@ -31,6 +34,17 @@ vi.mock('firebase/firestore', () => ({
       delete: (ref: { path: string }) => { fs.log.push({ batch, op: 'delete', path: ref.path }); },
       commit: async () => { fs.log.push({ batch, op: 'commit' }); },
     };
+  },
+  runTransaction: async (_db: unknown, fn: (tx: unknown) => Promise<unknown>) => {
+    const batch = fs.nextBatch();
+    const result = await fn({
+      get: (ref: { path: string }) => fs.getDoc(ref),
+      set: (ref: { path: string }, data: Record<string, unknown>) => { fs.log.push({ batch, op: 'set', path: ref.path, data }); },
+      update: (ref: { path: string }, data: Record<string, unknown>) => { fs.log.push({ batch, op: 'update', path: ref.path, data }); },
+      delete: (ref: { path: string }) => { fs.log.push({ batch, op: 'delete', path: ref.path }); },
+    });
+    fs.log.push({ batch, op: 'commit' });
+    return result;
   },
 }));
 
@@ -254,6 +268,9 @@ describe('firestore-save-executor', () => {
     const alpha: Project = { id: 'p1', name: 'Alpha' };
 
     const sets = (path: string) => fs.log.filter(e => e.op === 'set' && e.path === path);
+    const updates = (path: string) => fs.log.filter(e => e.op === 'update' && e.path === path);
+    /** Every write to the document, of either kind: an absence check on sets alone would pass with an update. */
+    const writesTo = (path: string) => fs.log.filter(e => (e.op === 'set' || e.op === 'update') && e.path === path);
     const releaseSets = () => fs.log.filter(e => e.op === 'set' && e.path!.includes('/releases/'));
     const deletes = () => fs.log.filter(e => e.op === 'delete').map(e => e.path);
     const commits = () => fs.log.filter(e => e.op === 'commit').map(e => e.batch);
@@ -292,9 +309,10 @@ describe('firestore-save-executor', () => {
       ['workDays', { ...alpha, workDays: [1, 2, 3, 4, 5] }, { ...alpha, workDays: [1, 2, 3, 4, 5, 6] }, { workDays: [1, 2, 3, 4, 5, 6] }],
       // As many days as before, but different ones: a comparison of the length alone would miss it.
       ['workDays (same number of days, different days)', { ...alpha, workDays: [1, 2, 3, 4, 5] }, { ...alpha, workDays: [0, 1, 2, 3, 4] }, { workDays: [0, 1, 2, 3, 4] }],
-    ])('rewrites an existing project whose %s changed', async (_field, before, after, written) => {
+    ])('updates an existing project whose %s changed', async (_field, before, after, written) => {
       await executeFirestoreSave(db, UID, state([after]), state([before]));
-      const writes = sets('ganttapp_projects/p1');
+      expect(sets('ganttapp_projects/p1')).toEqual([]);
+      const writes = updates('ganttapp_projects/p1');
       expect(writes).toHaveLength(1);
       expect(writes[0].data).toMatchObject(written);
     });
@@ -312,27 +330,28 @@ describe('firestore-save-executor', () => {
       await executeFirestoreSave(db, UID, state([withLabels(after)]), state([withLabels(before)]));
 
       expect(commits()).toEqual([2]);
-      const writes = sets('ganttapp_projects/p1');
+      expect(sets('ganttapp_projects/p1')).toEqual([]);
+      const writes = updates('ganttapp_projects/p1');
       expect(writes).toHaveLength(rewritten ? 1 : 0);
-      if (rewritten) expect(writes[0].data!.legendLabels).toEqual(after);
+      // Cleared labels are deleted from the document.
+      if (rewritten) expect(writes[0].data!.legendLabels).toEqual(after ?? { deleteField: true });
     });
 
-    it('rewrites both projects, each with its new order, when two projects swap places', async () => {
+    it('updates both projects, each with its new order, when two projects swap places', async () => {
       const beta: Project = { id: 'p2', name: 'Beta' };
       await executeFirestoreSave(db, UID, state([beta, alpha]), state([alpha, beta]));
-      expect(sets('ganttapp_projects/p2').map(e => e.data!.order)).toEqual([0]);
-      expect(sets('ganttapp_projects/p1').map(e => e.data!.order)).toEqual([1]);
+      expect(updates('ganttapp_projects/p2').map(e => e.data!.order)).toEqual([0]);
+      expect(updates('ganttapp_projects/p1').map(e => e.data!.order)).toEqual([1]);
     });
 
-    it('keeps the stored owner and members, and appends an update entry, when it rewrites a project', async () => {
+    // G1 (v0.36.1): the update leaves owner, members, origin and creation
+    // date to the stored document. It used to write them back from its read.
+    it('writes no owner, members, _originRef or createdAt, and appends an update entry to the stored log, when it updates a project', async () => {
       await executeFirestoreSave(db, UID, state([{ ...alpha, name: 'Renamed' }]), state([alpha]));
-      const writes = sets('ganttapp_projects/p1');
+      expect(sets('ganttapp_projects/p1')).toEqual([]);
+      const writes = updates('ganttapp_projects/p1');
       expect(writes).toHaveLength(1);
-      expect(writes[0].data).toMatchObject({
-        owner: OWNER,
-        members: { [OWNER]: 'owner', [UID]: 'editor' },
-        createdAt: 'created-at',
-      });
+      ['owner', 'members', '_originRef', 'createdAt'].forEach(key => expect(writes[0].data).not.toHaveProperty(key));
       expect(writes[0].data!._changeLog).toEqual([
         { timestamp: 't0', uid: OWNER, action: 'create', target: 'project:p1' },
         expect.objectContaining({ uid: UID, action: 'update', target: 'project:p1' }),
@@ -344,7 +363,7 @@ describe('firestore-save-executor', () => {
       await executeFirestoreSave(db, UID, state([{ ...alpha, name: 'Renamed' }]), state([alpha]));
       // It looked for the document, found none, and wrote nothing.
       expect(fs.getDoc).toHaveBeenCalledWith({ path: 'ganttapp_projects/p1' });
-      expect(sets('ganttapp_projects/p1')).toEqual([]);
+      expect(writesTo('ganttapp_projects/p1')).toEqual([]);
     });
 
     it('neither reads nor rewrites an unchanged project that stayed in place', async () => {
@@ -352,7 +371,7 @@ describe('firestore-save-executor', () => {
       await executeFirestoreSave(db, UID, structuredClone(unchanged), unchanged);
       expect(commits()).toEqual([2]);
       expect(fs.getDoc).not.toHaveBeenCalled();
-      expect(sets('ganttapp_projects/p1')).toEqual([]);
+      expect(writesTo('ganttapp_projects/p1')).toEqual([]);
     });
 
     it('writes a new release with its position as its order', async () => {
@@ -476,8 +495,8 @@ describe('firestore-save-executor', () => {
       };
       const beta: Project = { id: 'p2', name: 'Beta' };
       await executeFirestoreSave(db, UID, state([detailed, { ...beta, name: 'Renamed' }]), structuredClone(state([detailed, beta])));
-      expect(sets('ganttapp_projects/p2')).toHaveLength(1); // the project that changed is rewritten
-      expect(sets('ganttapp_projects/p1')).toEqual([]);
+      expect(updates('ganttapp_projects/p2')).toHaveLength(1); // the project that changed is updated
+      expect(writesTo('ganttapp_projects/p1')).toEqual([]);
     });
   });
 });
@@ -599,13 +618,13 @@ describe('executeFirestoreSave — the viewer guard (V)', () => {
     // Fails under: V's project-document part.
     await executeFirestoreSave(db, UID, { projects: [viewed, mine], releases: [] }, { projects: [mine, viewed], releases: [] });
     expect(writesUnder('pv')).toEqual([]);
-    expect(writesUnder('p1')).toEqual(['set ganttapp_projects/p1']);
+    expect(writesUnder('p1')).toEqual(['update ganttapp_projects/p1']);
   });
 
   it('still writes an editor\'s update', async () => {
     // A control.
     await executeFirestoreSave(db, UID, { projects: [{ ...edited, name: 'Renamed' }], releases: [] }, { projects: [edited], releases: [] });
-    expect(writesUnder('pe')).toEqual(['set ganttapp_projects/pe']);
+    expect(writesUnder('pe')).toEqual(['update ganttapp_projects/pe']);
   });
 
   it('never skips the delete of a viewer\'s project', async () => {

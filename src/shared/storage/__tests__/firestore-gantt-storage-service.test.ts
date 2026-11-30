@@ -33,8 +33,24 @@ const mockWhere = vi.fn();
 
 const batchMock = {
   set: vi.fn(),
+  update: vi.fn(),
   delete: vi.fn(),
   commit: vi.fn().mockResolvedValue(undefined),
+};
+
+// Phase 2 of a save runs in a transaction (v0.36.1). Here it records its writes
+// on the same spies as a batch, and commits through batchMock.commit, so a test
+// that makes the commit fail fails the transaction. Its reads go through
+// getDoc. It runs the function once: retries are the sync tests' business.
+const runTransactionMock = async (_db: unknown, fn: (tx: unknown) => Promise<unknown>) => {
+  const result = await fn({
+    get: (...args: unknown[]) => mockGetDoc(...args),
+    set: (...args: unknown[]) => batchMock.set(...args),
+    update: (...args: unknown[]) => batchMock.update(...args),
+    delete: (...args: unknown[]) => batchMock.delete(...args),
+  });
+  await batchMock.commit();
+  return result;
 };
 
 vi.mock('firebase/firestore', () => ({
@@ -46,6 +62,8 @@ vi.mock('firebase/firestore', () => ({
   onSnapshot: (...args: unknown[]) => mockOnSnapshot(...args),
   collection: (...args: unknown[]) => mockCollection(...args),
   writeBatch: () => batchMock,
+  runTransaction: (db: unknown, fn: (tx: unknown) => Promise<unknown>) => runTransactionMock(db, fn),
+  deleteField: () => ({ deleteField: true }),
   query: (...args: unknown[]) => mockQuery(...args),
   where: (...args: unknown[]) => mockWhere(...args),
 }));
@@ -63,6 +81,7 @@ describe('FirestoreGanttStorageService', () => {
     vi.clearAllMocks();
     vi.useFakeTimers();
     batchMock.set.mockClear();
+    batchMock.update.mockClear();
     batchMock.delete.mockClear();
     batchMock.commit.mockClear().mockResolvedValue(undefined);
     mockDoc.mockImplementation((...args: unknown[]) => `doc:${(args as string[]).slice(1).join('/')}`);
@@ -952,6 +971,7 @@ describe('FirestoreGanttStorageService — unsent release changes (H)', () => {
     mockOnSnapshot.mockReset();
     vi.useFakeTimers();
     batchMock.set.mockClear();
+    batchMock.update.mockClear();
     batchMock.delete.mockClear();
     batchMock.commit.mockReset().mockResolvedValue(undefined);
     mockDoc.mockImplementation((...args: unknown[]) => `doc:${(args as string[]).slice(1).join('/')}`);

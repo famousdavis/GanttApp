@@ -15,6 +15,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '0.36.2',
+    date: 'December 1, 2026',
+    items: [
+      <><strong>Fixed</strong> &mdash; Signing in with Microsoft now accepts an invitation. GanttApp skipped accepting it for any sign-in whose email Firebase did not mark verified, and Firebase marks no Microsoft sign-in verified. The server has accepted Microsoft sign-ins since September, so GanttApp now always asks it, and the server decides.</>,
+      <><strong>Fixed</strong> &mdash; A slow sign-in no longer loses the invitation. The notice used to disappear 30 seconds after the page loaded, so a Microsoft sign-in with a second step could outlast it. It now stays until you sign in, and the 30 seconds start only once you have.</>,
+      <><strong>Changed</strong> &mdash; After you sign in, the invitation notice says &ldquo;Verifying invitation&hellip;&rdquo; until the server answers. When the invitation is accepted in local storage, it adds &ldquo;Switch to Cloud in Settings &rarr; Storage to view it.&rdquo;; &ldquo;should now appear in your project list&rdquo; is shown only in cloud storage. An invitation for another SPERT&reg; app now says it was accepted there, not here. When nothing could be accepted, the notice says why, in amber, instead of disappearing: no pending invitation for your address (and that if you accepted it before, you should already have access), a sign-in that could not be used, an expired session, a temporary problem, or no answer within 30 seconds.</>,
+      <><strong>Changed</strong> &mdash; The Share dialog no longer tells an owner that personal Microsoft accounts are not supported when an invitation cannot be sent; the server never gives that reason for sending.</>,
+      <><strong>Internal</strong> &mdash; New <code>src/lib/claimPendingInvitations.ts</code> (the claim, without its <code>emailVerified</code> check; one window event per answer, the new <code>spert:invite-claim-settled</code> for no rows or a refusal; never throws), <code>src/lib/invite-claim-event.ts</code> and <code>src/lib/claim-wording.ts</code>. <code>useInvitationLanding</code> has six states, files rows on <code>&apos;ganttapp&apos;</code>, needs the invitation key for every outcome and runs its 30-second timer from <code>claiming</code>. <code>InvitationBanner</code> keeps one notice element in every state, so each change is announced.</>,
+      <><strong>Note</strong> &mdash; Tested in 3,015 automated tests in 149 files, all passing (2,959 before). The test that pinned the old check is inverted. Seven checks were each undone on their own to see their tests fail.</>,
+    ],
+  },
+  {
     version: '0.36.1',
     date: 'November 29, 2026',
     items: [

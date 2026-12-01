@@ -4,7 +4,8 @@
 
 /**
  * Feature flags for GanttApp™.
- * INVITATIONS_ENABLED: flip to true in the ship-gate PR after QA.
- * Default is false — safe to merge with flag off.
+ * INVITATIONS_ENABLED: the kill switch for project invitations — the Share
+ * dialog's bulk invitations, the invitation banner, and the claim each sign-in
+ * makes. On since v18.0.0. Set it to false to hide them all.
  */
 export const INVITATIONS_ENABLED = true;

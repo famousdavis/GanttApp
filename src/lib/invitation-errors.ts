@@ -50,9 +50,11 @@ export function mapInvitationError(
   const is = (expected: FunctionsErrorCode) => code === expected;
 
   if (context === 'send') {
+    // No failed-precondition arm (removed in v0.36.2, WI-3 W8): sendInvitationEmail never throws that code (landing
+    // da59618), and the text it carried was false — personal Microsoft accounts cannot sign in to GanttApp at all, and
+    // Firebase reports every Microsoft sign-in unverified. That code now gets the generic send text below.
     if (is('functions/resource-exhausted'))  return "You've reached today's invitation limit (25). Try again tomorrow.";
     if (is('functions/permission-denied'))   return 'Only the project owner can send invitations.';
-    if (is('functions/failed-precondition')) return 'Could not verify your email address. Microsoft personal accounts (@outlook.com, @hotmail.com) are not supported — use a work or school account, or sign in with Google.';
     if (is('functions/not-found'))           return 'Project not found or you no longer have access.';
     if (is('functions/unauthenticated'))     return 'Sign in to send invitations.';
     return `Failed to send invitations. ${message}`.trim();

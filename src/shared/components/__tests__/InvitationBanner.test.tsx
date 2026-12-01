@@ -7,7 +7,8 @@
 // beneath it is mocked, so the consent dialog, the provider signed in after
 // consent and the error message shown all come from the real gate. The
 // landing hook is mocked so each test can set the banner state directly; its
-// own behaviour is tested in useInvitationLanding.test.tsx.
+// own behaviour is tested in useInvitationLanding.test.tsx. The storage mode is
+// mocked too (v0.36.2): the claimed banner's second sentence depends on it.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
@@ -15,12 +16,14 @@ import { InvitationBanner } from '../InvitationBanner';
 import { LIGHT_THEME } from '../../utils/theme';
 import { TOS_VERSION } from '../../../lib/version';
 import type { InvitationBannerState } from '../../hooks/useInvitationLanding';
+import type { InviteClaimSettledDetail } from '../../../lib/firebase';
 import { contrast, token } from '../../../test/frameTokens';
 
 const mockUseInvitationLanding = vi.fn();
 const mockUseAuth = vi.fn();
 const mockUseAppData = vi.fn();
 const mockUseTheme = vi.fn();
+const mockUseStorage = vi.fn();
 const mockDismiss = vi.fn();
 const mockSignInWithGoogle = vi.fn();
 const mockSignInWithMicrosoft = vi.fn();
@@ -43,6 +46,9 @@ vi.mock('../../../context/AppDataContext', () => ({
 vi.mock('../../../context/ThemeContext', () => ({
   useTheme: () => mockUseTheme(),
 }));
+vi.mock('../../../context/StorageContext', () => ({
+  useStorage: () => mockUseStorage(),
+}));
 
 const TOS_ACCEPTED_KEY = 'spert_tos_accepted_version';
 const INVITED = "You've been invited to a GanttApp™ project";
@@ -53,25 +59,46 @@ const GOOGLE = 'Sign in with Google';
 const MICROSOFT = 'Sign in with Microsoft';
 const DISMISS = 'Dismiss invitation banner';
 
-function setLanding(bannerState: InvitationBannerState, claimedProjectNames: string[] = []) {
-  mockUseInvitationLanding.mockReturnValue({ bannerState, claimedProjectNames, dismiss: mockDismiss });
+interface Landing {
+  bannerState?: InvitationBannerState;
+  claimedProjectNames?: string[];
+  claimedElsewhereApps?: string[];
+  settled?: InviteClaimSettledDetail | null;
+}
+
+function setLanding(
+  bannerState: InvitationBannerState,
+  claimedProjectNames: string[] = [],
+  { claimedElsewhereApps = [], settled = null }: Pick<Landing, 'claimedElsewhereApps' | 'settled'> = {},
+) {
+  mockUseInvitationLanding.mockReturnValue({
+    bannerState,
+    claimedProjectNames,
+    claimedElsewhereApps,
+    settled,
+    dismiss: mockDismiss,
+  });
+}
+
+function setAuth(firebaseAvailable: boolean, user: { uid: string } | null) {
+  mockUseAuth.mockReturnValue({
+    user,
+    firebaseAvailable,
+    signInWithGoogle: mockSignInWithGoogle,
+    signInWithMicrosoft: mockSignInWithMicrosoft,
+  });
 }
 
 function renderBanner({
   bannerState = 'pre_auth',
   claimedProjectNames = [],
+  claimedElsewhereApps = [],
+  settled = null,
   firebaseAvailable = true,
-}: {
-  bannerState?: InvitationBannerState;
-  claimedProjectNames?: string[];
-  firebaseAvailable?: boolean;
-} = {}) {
-  setLanding(bannerState, claimedProjectNames);
-  mockUseAuth.mockReturnValue({
-    firebaseAvailable,
-    signInWithGoogle: mockSignInWithGoogle,
-    signInWithMicrosoft: mockSignInWithMicrosoft,
-  });
+  user = null,
+}: Landing & { firebaseAvailable?: boolean; user?: { uid: string } | null } = {}) {
+  setLanding(bannerState, claimedProjectNames, { claimedElsewhereApps, settled });
+  setAuth(firebaseAvailable, user);
   return render(<InvitationBanner />);
 }
 
@@ -90,6 +117,9 @@ describe('InvitationBanner', () => {
     mockSignInWithMicrosoft.mockResolvedValue(undefined);
     mockUseAppData.mockReturnValue({ data: { projects: [], releases: [] }, loading: false });
     mockUseTheme.mockReturnValue({ colors: LIGHT_THEME, resolvedTheme: 'light' });
+    // An invitee who lands signed out stays in local storage (the landing's switch to the cloud is refused before
+    // sign-in), so local is the default here; the cloud-mode tests say so.
+    mockUseStorage.mockReturnValue({ mode: 'local' });
   });
 
   describe('idle', () => {
@@ -202,22 +232,160 @@ describe('InvitationBanner', () => {
   });
 
   describe('claimed', () => {
-    it('lists every claimed project, with the plural wording for more than one', () => {
+    it('lists every claimed project, with the plural wording for more than one, in cloud mode', () => {
+      mockUseStorage.mockReturnValue({ mode: 'cloud' });
       renderBanner({ bannerState: 'claimed', claimedProjectNames: ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta'] });
       expect(screen.getByText("You've been added to: Alpha, Beta, Gamma, Delta, Epsilon, Zeta")).toBeInTheDocument();
       expect(screen.getByText('The projects should now appear in your project list.')).toBeInTheDocument();
     });
 
-    it('uses the singular wording for one claimed project', () => {
+    it('uses the singular wording for one claimed project, in cloud mode', () => {
+      mockUseStorage.mockReturnValue({ mode: 'cloud' });
       renderBanner({ bannerState: 'claimed', claimedProjectNames: ['Alpha'] });
       expect(screen.getByText("You've been added to: Alpha")).toBeInTheDocument();
       expect(screen.getByText('The project should now appear in your project list.')).toBeInTheDocument();
+    });
+
+    it('in local mode says where to view the claimed project instead of promising the list (R13, R16)', () => {
+      renderBanner({ bannerState: 'claimed', claimedProjectNames: ['Alpha'] });
+      expect(screen.getByText("You've been added to: Alpha")).toBeInTheDocument();
+      expect(screen.getByText('Switch to Cloud in Settings → Storage to view it.')).toBeInTheDocument();
+      expect(screen.queryByText(/should now appear/)).toBeNull();
+    });
+
+    it('in local mode uses "them" for more than one claimed project', () => {
+      renderBanner({ bannerState: 'claimed', claimedProjectNames: ['Alpha', 'Beta'] });
+      expect(screen.getByText('Switch to Cloud in Settings → Storage to view them.')).toBeInTheDocument();
+    });
+
+    it('in cloud mode does not show the local-mode hint', () => {
+      mockUseStorage.mockReturnValue({ mode: 'cloud' });
+      renderBanner({ bannerState: 'claimed', claimedProjectNames: ['Alpha'] });
+      expect(screen.queryByText(/Switch to Cloud/)).toBeNull();
+    });
+
+    it('is a success notice', () => {
+      renderBanner({ bannerState: 'claimed', claimedProjectNames: ['Alpha'] });
+      expect(screen.getByRole('status').classList.contains('sf-notice--success')).toBe(true);
     });
 
     it('calls dismiss when the claimed banner is closed', () => {
       renderBanner({ bannerState: 'claimed', claimedProjectNames: ['Alpha'] });
       fireEvent.click(screen.getByRole('button', { name: DISMISS }));
       expect(mockDismiss).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('claiming, claimed elsewhere and failed (v0.36.2)', () => {
+    it('claiming says the invitation is being verified, in an info notice, with no sign-in buttons', () => {
+      renderBanner({ bannerState: 'claiming', user: { uid: 'u-1' } });
+      expect(screen.getByText('Verifying invitation…')).toBeInTheDocument();
+      expect(screen.getByRole('status').classList.contains('sf-notice--info')).toBe(true);
+      expect(screen.queryByRole('button', { name: GOOGLE })).toBeNull();
+      expect(screen.getByRole('button', { name: DISMISS })).toBeInTheDocument();
+    });
+
+    it('R10: pre_auth with a signed-in user is shown as claiming, not with the sign-in buttons', () => {
+      renderBanner({ bannerState: 'pre_auth', user: { uid: 'u-1' } });
+      expect(screen.getByText('Verifying invitation…')).toBeInTheDocument();
+      expect(screen.queryByText(INVITED)).toBeNull();
+      expect(screen.queryByRole('button', { name: MICROSOFT })).toBeNull();
+      expect(screen.getByRole('status').getAttribute('data-invitation-state')).toBe('claiming');
+    });
+
+    it('claimed elsewhere names the other app, in a success notice', () => {
+      renderBanner({ bannerState: 'claimed_elsewhere', claimedElsewhereApps: ['SPERT Story Map'] });
+      expect(
+        screen.getByText('Your invitation was accepted in SPERT Story Map, not in GanttApp. Open SPERT Story Map to see it.'),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('status').classList.contains('sf-notice--success')).toBe(true);
+    });
+
+    it('claimed elsewhere in several apps joins them with "and"', () => {
+      renderBanner({ bannerState: 'claimed_elsewhere', claimedElsewhereApps: ['MyScrumBudget', 'SPERT AHP'] });
+      expect(
+        screen.getByText('Your invitation was accepted in MyScrumBudget and SPERT AHP, not in GanttApp. Open those apps to see them.'),
+      ).toBeInTheDocument();
+    });
+
+    it('failed with no rows names the address, covers an earlier acceptance (R15), in a caution notice', () => {
+      renderBanner({ bannerState: 'failed', settled: { outcome: 'none', email: 'ada@example.com' } });
+      expect(
+        screen.getByText(
+          'No pending invitation was found for ada@example.com. If you have already accepted it, you should already have access. ' +
+            'Otherwise, check that this is the address the invitation was sent to, or ask the person who invited you to send a new one.',
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('status').classList.contains('sf-notice--caution')).toBe(true);
+    });
+
+    it('failed by a refusal shows the wording for its code', () => {
+      renderBanner({ bannerState: 'failed', settled: { outcome: 'error', code: 'functions/unauthenticated' } });
+      expect(
+        screen.getByText(
+          'Your session expired before the invitation could be accepted. Sign in again, then open the link from your invitation email.',
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it('failed with no answer shows the timeout wording', () => {
+      renderBanner({ bannerState: 'failed', settled: null });
+      expect(
+        screen.getByText(
+          "We couldn't confirm your invitation. Check your connection, then open the link from your invitation email to try again.",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it('the "×" closes every state', () => {
+      const states: Landing[] = [
+        { bannerState: 'claiming' },
+        { bannerState: 'claimed_elsewhere', claimedElsewhereApps: ['SPERT AHP'] },
+        { bannerState: 'failed', settled: null },
+      ];
+      for (const landing of states) {
+        const { unmount } = renderBanner(landing);
+        fireEvent.click(screen.getByRole('button', { name: DISMISS }));
+        unmount();
+      }
+      expect(mockDismiss).toHaveBeenCalledTimes(3);
+    });
+
+    it('keeps ONE notice node from pre_auth signed out through failed, so its live region announces each change (R8, note 1)', () => {
+      const { rerender } = renderBanner({ bannerState: 'pre_auth' });
+      const root = screen.getByRole('status');
+      const steps: [Landing, { uid: string } | null, string][] = [
+        [{ bannerState: 'pre_auth' }, { uid: 'u-1' }, 'claiming'],
+        [{ bannerState: 'claiming' }, { uid: 'u-1' }, 'claiming'],
+        [{ bannerState: 'failed', settled: { outcome: 'none', email: null } }, { uid: 'u-1' }, 'failed'],
+      ];
+      for (const [landing, user, shown] of steps) {
+        setLanding(landing.bannerState ?? 'idle', [], landing);
+        setAuth(true, user);
+        rerender(<InvitationBanner />);
+        expect(screen.getByRole('status')).toBe(root);
+        expect(root.getAttribute('data-invitation-state')).toBe(shown);
+      }
+      expect(root.textContent).toContain('the account you signed in with');
+    });
+
+    it('keeps the same notice node from claiming to claimed and to claimed elsewhere', () => {
+      const { rerender } = renderBanner({ bannerState: 'claiming', user: { uid: 'u-1' } });
+      const root = screen.getByRole('status');
+      setLanding('claimed', ['Alpha']);
+      rerender(<InvitationBanner />);
+      expect(screen.getByRole('status')).toBe(root);
+      setLanding('claimed_elsewhere', [], { claimedElsewhereApps: ['SPERT AHP'] });
+      rerender(<InvitationBanner />);
+      expect(screen.getByRole('status')).toBe(root);
+    });
+
+    it('keeps the same notice node while the consent dialog opens and closes', async () => {
+      renderBanner({ bannerState: 'pre_auth' });
+      const root = screen.getByRole('status');
+      await click(screen.getByRole('button', { name: GOOGLE }));
+      expect(screen.getByText(TOS_HEADING)).toBeInTheDocument();
+      expect(screen.getByRole('status')).toBe(root);
     });
   });
 

@@ -21,7 +21,9 @@ vi.mock('../../../lib/feature-flags', () => ({ INVITATIONS_ENABLED: true }));
 vi.mock('../../../lib/firebase', () => ({ auth: null, db: null, isFirebaseAvailable: false }));
 vi.mock('../../hooks/useInvitationLanding', () => ({ useInvitationLanding: () => mockUseInvitationLanding() }));
 vi.mock('../../../context/AuthContext', () => ({
-  useAuth: () => ({ firebaseAvailable: true, signInWithGoogle: vi.fn(), signInWithMicrosoft: vi.fn() }),
+  // `user: null`, as AuthContextType has it: since v0.36.2 the banner reads the user (R10), and a missing field reads
+  // as signed in.
+  useAuth: () => ({ user: null, firebaseAvailable: true, signInWithGoogle: vi.fn(), signInWithMicrosoft: vi.fn() }),
 }));
 vi.mock('../../../context/AppDataContext', () => ({
   useAppData: () => ({ data: { projects: [{ id: 'p1', name: 'Alpha' }], releases: [] }, loading: false }),
@@ -100,5 +102,19 @@ describe('the notices, in the frame', () => {
     expectFrameNotice(notice, 'success');
     expect(dismissButtons(notice)).toEqual([]);
     expect(screen.getByRole('button', { name: 'Dismiss invitation banner' }).classList.contains('sf-notice-dismiss')).toBe(false);
+  });
+
+  it('InvitationBanner after a failed claim is a caution notice; "×" keeps its own look (v0.36.2)', () => {
+    mockUseInvitationLanding.mockReturnValue({
+      bannerState: 'failed',
+      claimedProjectNames: [],
+      claimedElsewhereApps: [],
+      settled: { outcome: 'none', email: null },
+      dismiss: vi.fn(),
+    });
+    render(<InvitationBanner />);
+    const notice = screen.getByRole('status');
+    expectFrameNotice(notice, 'caution');
+    expect(dismissButtons(notice)).toEqual([]);
   });
 });

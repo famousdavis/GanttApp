@@ -76,6 +76,18 @@ export interface ClaimPendingInvitationsOutput {
   claimed: { appId: string; modelId: string; modelName: string }[];
 }
 
+/** One claimed row: every SPERT app's rows come back, so `appId` says whose it is. */
+export type ClaimedInvitation = ClaimPendingInvitationsOutput['claimed'][number];
+
+/**
+ * The detail of `spert:invite-claim-settled` (v0.36.2, WI-3): the claim answered with no rows, or was refused. The
+ * event's NAME is in src/lib/invite-claim-event.ts, never here: this module is mocked by 46 test suites, and a type is
+ * erased at runtime while a constant is not.
+ */
+export type InviteClaimSettledDetail =
+  | { outcome: 'none'; email: string | null }
+  | { outcome: 'error'; code: string };
+
 export function getSendInvitationEmail() {
   if (!functionsInstance) return null;
   return httpsCallable<SendInvitationEmailInput, SendInvitationEmailOutput>(

@@ -7,7 +7,7 @@
 // v13.0: ToS acceptance resolution in onAuthStateChanged (Items 4 & 5).
 
 import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from 'react';
-import { auth, db, isFirebaseAvailable, getClaimPendingInvitations } from '../lib/firebase';
+import { auth, db, isFirebaseAvailable } from '../lib/firebase';
 import { TOS_VERSION, APP_ID } from '../lib/version';
 import {
   onAuthStateChanged,
@@ -25,7 +25,7 @@ import {
 } from 'firebase/firestore';
 import { sanitizeFirebaseError, sanitizeString } from '../shared/utils/validation';
 import { denormalizeLastFirst } from '../lib/auth-name';
-import { INVITATIONS_ENABLED } from '../lib/feature-flags';
+import { claimPendingInvitationsAndNotify } from '../lib/claimPendingInvitations';
 import { runSignOutCleanup } from './signOutCleanupRegistry';
 
 const TOS_ACCEPTED_KEY = 'spert_tos_accepted_version';
@@ -73,7 +73,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
      * Single-exit-point pattern (v18.0.0 / D2): every auth-state path that
      * resolves to a signed-in user runs profile write + claim-pending in
      * the same order. Profile write is fire-and-forget so setUser is not
-     * blocked by Firestore latency.
+     * blocked by Firestore latency. The claim (src/lib/claimPendingInvitations.ts,
+     * v0.36.2) never throws, and settles every answer as one window event.
      */
     function setUserAndClaim(firebaseUser: FirebaseUser): void {
       void writeUserProfile(firebaseUser).catch((err) => {
@@ -196,43 +197,6 @@ async function writeUserProfile(firebaseUser: FirebaseUser): Promise<void> {
   if (suiteRes.status === 'rejected') {
     console.warn('[AuthContext] spertsuite_profiles write failed:', suiteRes.reason);
   }
-}
-
-/**
- * Fire the bulk-invitation claim callable, then dispatch a custom event
- * so AppDataContext can reload its project list. No-op when the flag is
- * off or Firebase is unavailable. Errors never bubble — the user's auth
- * flow must not block on this.
- *
- * Event name 'spert:models-changed' is a suite-wide contract — do not rename.
- */
-function claimPendingInvitationsAndNotify(firebaseUser: FirebaseUser): void {
-  if (!INVITATIONS_ENABLED) return;
-  // Server-side claim throws failed-precondition for unverified emails
-  // (Microsoft personal accounts, unverified Google). Short-circuit here to
-  // avoid noisy console errors on every auth resolution. LESSONS-LEARNED §26.
-  if (!firebaseUser.emailVerified) return;
-  const callable = getClaimPendingInvitations();
-  if (!callable) return;
-  void callable({})
-    .then((res) => {
-      const claimed = res.data?.claimed ?? [];
-      if (claimed.length > 0 && typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('spert:models-changed', { detail: { claimed } }),
-        );
-      }
-    })
-    .catch((err: unknown) => {
-      // v0.22.2 (S6): error code only — no UID. Devtools / screenshares
-      // would otherwise expose the user's Firebase identity. Server-side
-      // CF logs include the authenticated UID via the request context, so
-      // triage doesn't lose anything.
-      console.error(
-        '[AuthContext] claimPendingInvitations failed — code:',
-        (err as { code?: string }).code ?? 'unknown',
-      );
-    });
 }
 
 /**

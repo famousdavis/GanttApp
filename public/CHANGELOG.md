@@ -1,5 +1,26 @@
 # Change Log
 
+## Version 0.36.2 (2026-12-01)
+
+### Fixed
+
+- **Signing in with Microsoft now accepts an invitation.** An invitation link sends you to GanttApp™ to sign in, and the invitation is accepted when you do. With a Microsoft work or school account it never was: GanttApp skipped accepting it for any sign-in whose email address Firebase did not mark verified, and Firebase marks no Microsoft sign-in verified. The server has accepted Microsoft sign-ins since September, so GanttApp now always asks it, and the server decides.
+- **A slow sign-in no longer loses the invitation.** The invitation notice used to disappear 30 seconds after the page loaded, so a Microsoft sign-in with a second step (a code or an app approval) could take longer than that, and the project then arrived with nothing said. The notice now stays until you sign in, and the 30 seconds start only once you have.
+
+### Changed: what the invitation notice says
+
+- **After you sign in, the notice says "Verifying invitation…" until the server answers,** instead of still offering the sign-in buttons.
+- **When the invitation is accepted, the notice names the project as before.** In local storage, which is where you are when you arrived signed out, it now adds "Switch to Cloud in Settings → Storage to view it.", because a shared project is kept in the cloud; "The project should now appear in your project list." is shown only in cloud storage.
+- **When the invitation was for another SPERT® app, the notice says so:** "Your invitation was accepted in SPERT Story Map, not in GanttApp. Open SPERT Story Map to see it." It used to say you had been added to that other app's project, as if it were here.
+- **When nothing could be accepted, the notice now says why, in amber:** no pending invitation for your address (and that if you accepted it before, you should already have access), your sign-in could not be used, your session expired, a temporary problem, or no answer within 30 seconds. Before, the notice simply went away. These show only when you arrived through an invitation link.
+- **The Share dialog no longer tells an owner that personal Microsoft accounts are not supported when an invitation cannot be sent.** The server never gives that reason for sending, and personal Microsoft accounts cannot sign in to GanttApp at all.
+
+### Internal
+
+- **New `src/lib/claimPendingInvitations.ts`:** the claim, moved out of `AuthContext.tsx`, without its `emailVerified` check. It calls the callable whenever invitations are on and Cloud Functions is available, settles every answer as exactly one window event (`spert:models-changed` for rows, unchanged; the new `spert:invite-claim-settled` for no rows or a refusal), logs only the error code (`functions/failed-precondition` at debug, every other at error), and never throws. The event's name is in the new `src/lib/invite-claim-event.ts`, and its detail type beside `ClaimPendingInvitationsOutput` in `src/lib/firebase.ts`.
+- **`useInvitationLanding`** has six states (`idle`, `pre_auth`, `claiming`, `claimed`, `claimed_elsewhere`, `failed`). It files rows on the app id `'ganttapp'`, shows a blank project name as "Untitled", needs the invitation key for every outcome, and runs its 30-second timer from `claiming`. Signing out while `claiming` goes back to `idle`. The wording is in the new `src/lib/claim-wording.ts`. `InvitationBanner` keeps one notice element in every state, so a screen reader announces each change.
+- **Tested in 3,015 automated tests in 149 files, all passing (2,959 before).** The test that pinned the old check ("does not try to claim invitations for an unverified email") is inverted. Four checks were each undone on their own to see their tests fail: the deleted check, the app id the rows are filed on, the one code logged at debug, and the new event's name.
+
 ## Version 0.36.1 (2026-11-29)
 
 ### Fixed

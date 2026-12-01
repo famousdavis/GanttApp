@@ -66,10 +66,13 @@ describe('mapInvitationError', () => {
         .toBe('Only the project owner can send invitations.');
     });
 
-    it('maps failed-precondition to verification message naming Microsoft personal accounts', () => {
-      const result = mapInvitationError(fnErr('failed-precondition'));
-      expect(result).toContain('Could not verify your email address.');
-      expect(result).toContain('@outlook.com');
+    // v0.36.2 (WI-3, W8): sendInvitationEmail never throws failed-precondition, and the text this arm carried
+    // ("Microsoft personal accounts … use a work or school account") was false. The arm is gone; the code gets the
+    // generic send text, like any unmapped code.
+    it('gives failed-precondition the generic send text, naming no account type', () => {
+      const result = mapInvitationError(fnErr('failed-precondition', 'Email not verified.'));
+      expect(result).toBe('Failed to send invitations. Email not verified.');
+      expect(result).not.toMatch(/personal|outlook|hotmail|work or school/i);
     });
 
     it('maps not-found to project-not-found message', () => {

@@ -471,14 +471,49 @@ describe('AuthProvider when a user signs in', () => {
       expect(h.state.claim).toHaveBeenCalledWith({});
     });
 
-    it('does not try to claim invitations for an unverified email', async () => {
+    // v0.36.2 (WI-3): inverted. Until v0.36.2 this test was "does not try to claim invitations for an unverified
+    // email", pinning a client guard that skipped the claim. Firebase reports EVERY Microsoft sign-in unverified, work
+    // and school accounts included, so that guard stopped every Microsoft invitee from claiming; the server has
+    // accepted them since landing v2.5.34 and decides on its own.
+    it('claims pending invitations for an unverified email, as Firebase reports every Microsoft sign-in', async () => {
       h.state.claim = vi.fn().mockResolvedValue({ data: { claimed: [] } });
-      const user = makeUser({ emailVerified: false });
+      const user = makeUser({ emailVerified: false, providerData: [{ providerId: 'microsoft.com' }] });
       const result = await signIn(user);
 
       expect(result.current.user).toBe(user);
       expect(writesTo(`ganttapp_profiles/${UID}`)).toHaveLength(1); // the sign-in steps ran
-      expect(h.state.claim).not.toHaveBeenCalled();
+      expect(h.state.claim).toHaveBeenCalledTimes(1);
+      expect(h.state.claim).toHaveBeenCalledWith({});
+    });
+
+    it('settles an empty answer as spert:invite-claim-settled with the email, and sends no models event', async () => {
+      h.state.claim = vi.fn().mockResolvedValue({ data: { claimed: [] } });
+      const onModelsChanged = listenForModelsChanged();
+      const onSettled = vi.fn<(event: CustomEvent) => void>();
+      const listener = (event: Event) => onSettled(event as CustomEvent);
+      window.addEventListener('spert:invite-claim-settled', listener);
+      cleanups.push(() => window.removeEventListener('spert:invite-claim-settled', listener));
+      await signIn(makeUser({ emailVerified: false }));
+
+      await waitFor(() => expect(onSettled).toHaveBeenCalledTimes(1));
+      expect(onSettled.mock.calls[0][0].detail).toStrictEqual({ outcome: 'none', email: 'ada@example.com' });
+      expect(onModelsChanged).not.toHaveBeenCalled();
+    });
+
+    it('a claim that throws before it returns a promise still signs the user in, and settles as a refusal', async () => {
+      h.state.claim = vi.fn(() => {
+        throw Object.assign(new Error('no functions'), { code: 'functions/internal' });
+      });
+      const onSettled = vi.fn<(event: CustomEvent) => void>();
+      const listener = (event: Event) => onSettled(event as CustomEvent);
+      window.addEventListener('spert:invite-claim-settled', listener);
+      cleanups.push(() => window.removeEventListener('spert:invite-claim-settled', listener));
+      const user = makeUser();
+      const result = await signIn(user);
+
+      expect(result.current.user).toBe(user);
+      expect(onSettled).toHaveBeenCalledTimes(1);
+      expect(onSettled.mock.calls[0][0].detail).toStrictEqual({ outcome: 'error', code: 'functions/internal' });
     });
   });
 });

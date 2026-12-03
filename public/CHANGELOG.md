@@ -1,5 +1,22 @@
 # Change Log
 
+## Version 0.36.4 (2026-12-03)
+
+### Fixed
+
+- **The project finish date's line now appears even when the finish date is after the last release.** The chart's time axis ran only from the earliest release start to the latest release finish, and the finish-date line was drawn only inside it, while the legend still listed "Project Finish Date". So a project finishing after its last release showed the legend entry and no line. Now, while Show Finish Date is on, the axis reaches the project finish date, after the last release or before the first, so the line is always drawn: at the right end of the chart when the finish date comes after every release. The bars take up less of the width to make room.
+- **Unticking Show Finish Date gives back the tighter chart,** with the axis fitted to the releases alone, as before.
+
+### Changed
+
+- **The status-date warning in Chart Settings now says the chart reaches the project finish date while Show Finish Date is on.** A status date between the last release and the finish date is drawn once the axis reaches it.
+
+### Internal
+
+- **`useChartCalculations`** takes `showFinishDateLine` as a sixth argument; while it is on and there are releases, a valid project finish date joins the dates the span is built from. Off or absent, the span is the releases' alone, so every other caller behaves as before. `GanttChart` passes the toggle. Nothing new is stored.
+- **New shared test helper `src/test/renderGanttChart.tsx`**, used by v0.36.3's copy-image test and the new `GanttChart.finishDate.test.tsx`.
+- **Tested in 3,030 automated tests in 151 files, all passing (3,018 before).** Seven new tests cover the span and five the rendered chart. Each change was undone on its own to see its tests fail: never adding the finish date to the span (5 failed), `GanttChart` not passing the toggle (2), and dropping the no-releases guard (1). Checked in Chrome on the development build with a finish date three months after the last release, with Show Finish Date on and off.
+
 ## Version 0.36.3 (2026-12-03)
 
 ### Fixed

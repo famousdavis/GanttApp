@@ -50,7 +50,8 @@ export function useChartCalculations(
   displaySettings: ChartDisplaySettings,
   projectFinishDate?: string,
   showMonths?: boolean,
-  todayDateOverride?: string
+  todayDateOverride?: string,
+  showFinishDateLine?: boolean
 ) {
   const barHeight = parseInt(displaySettings.barHeight);
   const rowSpacing = parseInt(displaySettings.rowSpacing);
@@ -74,6 +75,12 @@ export function useChartCalculations(
       parseDateLocal(r.startDate),
       parseDateLocal(r.lateFinishDate)
     ]);
+    // v0.36.4: while the finish-date line is shown, the span reaches the project finish date, so the line is always
+    // drawn. It had been drawn only when the date fell between the releases' earliest start and latest finish, while
+    // the legend still listed it. Only with releases: with none the chart draws nothing, and the span stays infinite.
+    if (showFinishDateLine && releases.length > 0 && projectFinishDate && isValidDateFormat(projectFinishDate)) {
+      allDates.push(parseDateLocal(projectFinishDate));
+    }
 
     // v0.29.10: clamped, because the span decides how many month, quarter
     // and year marks the chart draws (see CHART_SPAN_LAST).
@@ -108,7 +115,7 @@ export function useChartCalculations(
       quarterBoundaries,
       monthBoundaries
     };
-  }, [releases, dimensions, todayDateOverride]);
+  }, [releases, dimensions, todayDateOverride, projectFinishDate, showFinishDateLine]);
 
   const finishDateInfo = useMemo(() => {
     if (!projectFinishDate) {

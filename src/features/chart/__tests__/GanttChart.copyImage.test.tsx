@@ -11,57 +11,14 @@
 // measured in the browser (1920 and 1470 px windows).
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { GanttChart } from '../GanttChart';
-import { ThemeWrapper } from '../../../test/ThemeWrapper';
-import { DEFAULT_CHART_COLORS, DEFAULT_DISPLAY_SETTINGS } from '../../../shared/utils/colors';
-import type { Release } from '../../../shared/types';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { renderGanttChart } from '../../../test/renderGanttChart';
 
 const html2canvas = vi.fn();
 vi.mock('html2canvas', () => ({ default: (...args: unknown[]) => html2canvas(...args) }));
 
-const releases: Release[] = [
-  { id: 'r1', projectId: 'p1', name: 'Release 1', startDate: '2026-12-01', earlyFinishDate: '2027-02-01', lateFinishDate: '2027-03-01' },
-];
-
-function renderChart() {
-  const fn = () => vi.fn();
-  return render(
-    <ThemeWrapper>
-      <GanttChart
-        releases={releases}
-        projects={[{ id: 'p1', name: 'Demo Project' }]}
-        selectedProjectId="p1"
-        setSelectedProjectId={fn()}
-        editing={{
-          editingLegendLabel: null, tempLabelValue: '', setTempLabelValue: fn(), startEditLabel: fn(), saveLabelEdit: fn(),
-          cancelLabelEdit: fn(), editingReleaseId: null, tempReleaseName: '', setTempReleaseName: fn(),
-          startEditReleaseName: fn(), saveReleaseNameEdit: fn(), cancelReleaseNameEdit: fn(), editingDateInfo: null,
-          tempDateValue: '', setTempDateValue: fn(), startEditDate: fn(), saveDateEdit: fn(), commitDateEdit: fn(),
-          cancelDateEdit: fn(), dateEditError: '',
-        }}
-        snapshot={{
-          snapshots: [], activeSnapshotId: null, onSelectSnapshot: fn(), onSaveSnapshot: fn(), onDeleteSnapshot: fn(),
-          readOnly: false,
-        }}
-        labels={{
-          solidBarLabel: 'Design, Code, Test', hatchedBarLabel: 'Delivery Uncertainty', finishDateLabel: 'Project Finish Date',
-          mostLikelyLineLabel: 'Most Likely Finish', inProgressLabel: 'In Progress',
-        }}
-        settings={{
-          displaySettings: DEFAULT_DISPLAY_SETTINGS, setDisplaySettings: fn(), chartColors: DEFAULT_CHART_COLORS,
-          onColorsChange: fn(), showColorSettings: false, setShowColorSettings: fn(), showTodayLine: true,
-          setShowTodayLine: fn(), liveTodayDateOverride: '', setTodayDateOverride: fn(), showFinishDateLine: false,
-          setShowFinishDateLine: fn(), preparedBy: '', setPreparedBy: fn(), showPreparedBy: false, setShowPreparedBy: fn(),
-          showMostLikelyLine: false, setShowMostLikelyLine: fn(), showMonths: false, setShowMonths: fn(),
-        }}
-      />
-    </ThemeWrapper>
-  );
-}
-
 async function copyAndGetCaptured() {
-  renderChart();
+  renderGanttChart();
   fireEvent.click(screen.getByTitle('Copy Chart as Image'));
   await waitFor(() => expect(html2canvas).toHaveBeenCalledTimes(1));
   const [element, options] = html2canvas.mock.calls[0] as [HTMLElement, { ignoreElements: (el: Element) => boolean }];

@@ -10,7 +10,8 @@
 import { describe, it, expect } from 'vitest';
 import { screen } from '@testing-library/react';
 import { renderGanttChart, SAMPLE_RELEASES } from '../../../test/renderGanttChart';
-import { DEFAULT_CHART_COLORS } from '../../../shared/utils/colors';
+import { DEFAULT_CHART_COLORS, COLOR_PRESETS, darkenColor } from '../../../shared/utils/colors';
+import { contrast } from '../../../test/frameTokens';
 
 // SAMPLE_RELEASES spans 2026-12-01 .. 2027-03-01.
 const finishLines = (container: HTMLElement) =>
@@ -53,5 +54,59 @@ describe('the project finish date on the Gantt chart', () => {
 
   it('uses the sample releases the comments above assume', () => {
     expect(SAMPLE_RELEASES.map(r => [r.startDate, r.lateFinishDate])).toEqual([['2026-12-01', '2027-03-01']]);
+  });
+});
+
+// v0.37.0 — the finish date's label above its line.
+describe('the finish-date label', () => {
+  const label = (container: HTMLElement) => container.querySelector('svg text.finish-date-label');
+  const todayLabel = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll('svg text')).find(t => t.getAttribute('fill') === DEFAULT_CHART_COLORS.todayLine);
+
+  it('shows the date as "Mon d, yyyy" above the line, with the full date as a tooltip', () => {
+    const { container } = renderGanttChart({ projectFinishDate: '2027-06-30', settings: { showFinishDateLine: true } });
+    const t = label(container)!;
+    expect(t).not.toBeNull();
+    expect(t.textContent).toBe('Project finish date: June 30, 2027Jun 30, 2027');
+    expect(t.querySelector('title')!.textContent).toBe('Project finish date: June 30, 2027');
+    expect(t.getAttribute('x')).toBe(String(1100 - 50));
+    expect(t.getAttribute('text-anchor')).toBe('middle');
+    // Same row as today's label.
+    expect(t.getAttribute('y')).toBe(todayLabel(container)!.getAttribute('y'));
+  });
+
+  it('is drawn in the line colour at half brightness, never the raw line colour', () => {
+    const { container } = renderGanttChart({ projectFinishDate: '2027-06-30', settings: { showFinishDateLine: true } });
+    expect(DEFAULT_CHART_COLORS.finishDateLine).toBe('#00ff00');
+    expect(label(container)!.getAttribute('fill')).toBe('#008000');
+  });
+
+  it('is not drawn while Show Finish Date is off', () => {
+    const { container } = renderGanttChart({ projectFinishDate: '2027-06-30', settings: { showFinishDateLine: false } });
+    expect(label(container)).toBeNull();
+  });
+
+  it('leaves today\'s label centred when the two dates are far apart', () => {
+    const { container } = renderGanttChart({
+      projectFinishDate: '2027-06-30', todayDateOverride: '2027-01-15', settings: { showFinishDateLine: true },
+    });
+    expect(todayLabel(container)!.getAttribute('text-anchor')).toBe('middle');
+    expect(label(container)!.getAttribute('text-anchor')).toBe('middle');
+  });
+
+  it('pushes the two labels apart when the dates are close', () => {
+    const { container } = renderGanttChart({
+      projectFinishDate: '2027-06-30', todayDateOverride: '2027-06-25', settings: { showFinishDateLine: true },
+    });
+    expect(todayLabel(container)!.getAttribute('text-anchor')).toBe('end');
+    expect(label(container)!.getAttribute('text-anchor')).toBe('start');
+  });
+
+  it('every preset\'s finish label is at least 4.5:1 on the chart\'s white background', () => {
+    const colours = [DEFAULT_CHART_COLORS, ...Object.values(COLOR_PRESETS)].map(c => c.finishDateLine);
+    expect(colours.length).toBeGreaterThanOrEqual(10);
+    for (const c of colours) {
+      expect(contrast(darkenColor(c, 0.5), '#ffffff'), c).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });

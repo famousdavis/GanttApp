@@ -19,15 +19,18 @@ export interface RenderGanttChartOptions {
   releases?: Release[];
   projectFinishDate?: string;
   settings?: Partial<ChartSettingsGroupProps>;
+  /** The effective status date the chart draws its today line at (v0.37.0). */
+  todayDateOverride?: string;
 }
 
-export function renderGanttChart({ releases = SAMPLE_RELEASES, projectFinishDate, settings = {} }: RenderGanttChartOptions = {}) {
+export function renderGanttChart({ releases = SAMPLE_RELEASES, projectFinishDate, settings = {}, todayDateOverride }: RenderGanttChartOptions = {}) {
   const fn = () => vi.fn();
   return render(
     <ThemeWrapper>
       <GanttChart
         releases={releases}
         projectFinishDate={projectFinishDate}
+        todayDateOverride={todayDateOverride}
         projects={[{ id: 'p1', name: 'Demo Project', finishDate: projectFinishDate }]}
         selectedProjectId="p1"
         setSelectedProjectId={fn()}

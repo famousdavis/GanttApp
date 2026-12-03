@@ -1,5 +1,21 @@
 # Change Log
 
+## Version 0.37.0 (2026-12-03)
+
+### Added
+
+- **The project finish date is labelled on the Gantt chart.** While Show Finish Date is on, the date appears above the finish line, on the same row as today's date, as "Aug 31, 2027". Hovering over it shows "Project finish date: August 31, 2027". The label is part of the chart, so it appears in copied images and in snapshots.
+- **The label is drawn in the finish line's colour at half brightness, so it can be read.** The default line colour, bright green, is 1.37:1 against the chart's white background, too faint for text; at half brightness it is 5.14:1, and every color preset's finish label is at least 5.1:1.
+
+### Changed
+
+- **When today and the finish date are close, their labels sit side by side instead of on top of each other.** Today's label ends just before its line and the finish label starts just after its own; near the edge of the chart the pair moves inward together, so neither is cut off. On an 11-month chart this applies when the two dates are within about 26 days. When the dates are further apart, today's label is centred over its line, as before.
+
+### Internal
+
+- **New `src/features/chart/headerDateLabels.ts`:** `layoutHeaderDateLabels` places the two labels from their line positions and text, using an estimated 6.5 px per character, a little more than the widths measured in Chrome (31 px for "Dec 3", 72 px for "Aug 31, 2027"). New `formatDateMedium` in `dates.ts`. `GanttChart` draws the finish label (class `finish-date-label`) and places the today label through the same function. Nothing new is stored.
+- **Tested in 3,047 automated tests in 152 files, all passing (3,030 before).** 9 new tests cover the label positions, including a sweep of close pairs across the whole chart; 2 cover the date format; 6 render the chart, including a contrast check of every preset's finish label. Each change was undone on its own to see its tests fail: drawing the label in the raw line colour (1 failed), never pushing labels apart (7), no right-edge shift (2), and no finish label (4). Checked in Chrome on the development build: far from today, six days from today at the chart's right edge (6 px between the labels, both inside the chart), and with Show Months on.
+
 ## Version 0.36.4 (2026-12-03)
 
 ### Fixed

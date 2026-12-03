@@ -15,6 +15,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '0.37.0',
+    date: 'December 3, 2026',
+    items: [
+      <><strong>Added</strong> &mdash; The project finish date is labelled on the Gantt chart. While Show Finish Date is on, the date appears above the finish line, on the same row as today&apos;s date, as &ldquo;Aug 31, 2027&rdquo;; hovering over it shows the full date. It appears in copied images and in snapshots.</>,
+      <><strong>Added</strong> &mdash; The label is drawn in the finish line&apos;s colour at half brightness, so it can be read: the default bright green is 1.37:1 on white, too faint for text, and every color preset&apos;s finish label is at least 5.1:1.</>,
+      <><strong>Changed</strong> &mdash; When today and the finish date are close, their labels sit side by side instead of on top of each other, and near the chart&apos;s edge they move inward together so neither is cut off. Further apart, today&apos;s label is centred over its line, as before.</>,
+      <><strong>Internal</strong> &mdash; New <code>src/features/chart/headerDateLabels.ts</code> (<code>layoutHeaderDateLabels</code>, from estimated text widths) and <code>formatDateMedium</code>. Nothing new is stored.</>,
+      <><strong>Note</strong> &mdash; Tested in 3,047 automated tests in 152 files, all passing (3,030 before). Each change was undone on its own to see its tests fail. Checked in Chrome far from today, six days from today at the chart&apos;s right edge, and with Show Months on.</>,
+    ],
+  },
+  {
     version: '0.36.4',
     date: 'December 3, 2026',
     items: [

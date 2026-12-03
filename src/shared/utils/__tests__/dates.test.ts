@@ -6,6 +6,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   parseDateLocal,
   formatDateShort,
+  formatDateMedium,
   formatDateLong,
   formatDateMDY,
   formatDateLocale,
@@ -88,6 +89,18 @@ describe('formatDateShort', () => {
       const result = formatDateShort(`2026-${num}-15`);
       expect(result).toContain(abbr);
     });
+  });
+});
+
+describe('formatDateMedium (v0.37.0)', () => {
+  it('formats as short month, day and year', () => {
+    expect(formatDateMedium('2027-08-31')).toBe('Aug 31, 2027');
+    expect(formatDateMedium('2026-01-05')).toBe('Jan 5, 2026');
+  });
+
+  it('does not shift the day across time zones', () => {
+    expect(formatDateMedium('2026-12-31')).toBe('Dec 31, 2026');
+    expect(formatDateMedium('2027-01-01')).toBe('Jan 1, 2027');
   });
 });
 

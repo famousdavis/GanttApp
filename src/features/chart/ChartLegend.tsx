@@ -169,7 +169,9 @@ export function ChartLegend({
   return (
     <div style={{ marginTop: '2rem', display: 'flex', gap: '1.5rem', flexWrap: 'wrap', fontSize: '0.9rem' }}>
       {/* Legend order reads status-progression left-to-right:
-          Completed → In Progress → Not Started (solid + hatched) → lines. */}
+          Completed → In Progress → Not Started (solid + hatched) → Most Likely Finish → today / status date → project
+          finish date. v0.38.1: Most Likely Finish moved beside Delivery Uncertainty, because it is drawn per release,
+          inside each release's uncertainty window; the two lines after it span the whole project. */}
 
       {/* v16.1/v16.2: subtle scope hint when a project is selected and legend is editable.
           Tagged copy-image-button so html2canvas excludes it from exported chart images. */}
@@ -277,6 +279,37 @@ export function ChartLegend({
         )}
       </div>
 
+      {/* Most Likely Finish line legend */}
+      {showMostLikelyLine && hasMostLikelyReleases && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <div style={{
+            width: `${displaySettings.verticalLineWidth}px`,
+            height: '20px',
+            background: chartColors.mostLikelyLine,
+            borderRadius: '2px'
+          }}></div>
+          {!readOnly && editingLegendLabel === 'mostLikelyLine' ? (
+            <EditableLabelInput
+              value={tempLabelValue}
+              onChange={onTempLabelChange}
+              onSave={onSaveLabelEdit}
+              onCancel={onCancelLabelEdit}
+            />
+          ) : (
+            <>
+              <span
+                onClick={readOnly ? undefined : () => onStartEditLabel('mostLikelyLine')}
+                style={{ cursor: readOnly ? 'default' : 'pointer' }}
+                title={readOnly ? undefined : 'Click to edit'}
+              >
+                {mostLikelyLineLabel}
+              </span>
+              {renderReset('mostLikelyLine')}
+            </>
+          )}
+        </div>
+      )}
+
       {/* Today line legend */}
       {showTodayLine && (
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -316,37 +349,6 @@ export function ChartLegend({
                 {finishDateLabel}
               </span>
               {renderReset('finishDateLine')}
-            </>
-          )}
-        </div>
-      )}
-
-      {/* Most Likely Finish line legend */}
-      {showMostLikelyLine && hasMostLikelyReleases && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <div style={{
-            width: `${displaySettings.verticalLineWidth}px`,
-            height: '20px',
-            background: chartColors.mostLikelyLine,
-            borderRadius: '2px'
-          }}></div>
-          {!readOnly && editingLegendLabel === 'mostLikelyLine' ? (
-            <EditableLabelInput
-              value={tempLabelValue}
-              onChange={onTempLabelChange}
-              onSave={onSaveLabelEdit}
-              onCancel={onCancelLabelEdit}
-            />
-          ) : (
-            <>
-              <span
-                onClick={readOnly ? undefined : () => onStartEditLabel('mostLikelyLine')}
-                style={{ cursor: readOnly ? 'default' : 'pointer' }}
-                title={readOnly ? undefined : 'Click to edit'}
-              >
-                {mostLikelyLineLabel}
-              </span>
-              {renderReset('mostLikelyLine')}
             </>
           )}
         </div>

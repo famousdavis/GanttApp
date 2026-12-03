@@ -15,6 +15,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '0.36.3',
+    date: 'December 3, 2026',
+    items: [
+      <><strong>Fixed</strong> &mdash; A copied chart image no longer has a wide blank strip on the right on a large screen. Copy Chart as Image copied a box as wide as the page around a chart that is always the same width, so a window 1,600 px or wider left 368 px of blank space, about a quarter of the image. The copied box now ends at the chart&apos;s edge, so the image is the same size on any screen wide enough to show the whole chart. The page itself looks the same.</>,
+      <><strong>Internal</strong> &mdash; The element <code>copyChartAsImage</code> hands to html2canvas is <code>width: fit-content; max-width: 100%</code>, where it was a plain block; the blank space appeared once the SPERT&reg; Suite frame widened the page column in version 0.34.0.</>,
+      <><strong>Note</strong> &mdash; Tested in 3,018 automated tests in 150 files, all passing (3,015 before). The new test fails with the fix undone. Measured in Chrome at 1,920, 1,470 and 1,024 px windows with every legend entry shown.</>,
+    ],
+  },
+  {
     version: '0.36.2',
     date: 'December 1, 2026',
     items: [

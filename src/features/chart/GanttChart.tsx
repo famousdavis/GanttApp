@@ -8,7 +8,9 @@ import { useState, useRef } from 'react';
 import { Project, Release, ChartColors, ChartDisplaySettings, Snapshot } from '../../shared/types';
 import { ProjectLegendLabels } from '../../shared/types/models';
 import { useTheme } from '../../context/ThemeContext';
-import { getTodayFormatted, formatDateShort, parseDateLocal } from '../../shared/utils/dates';
+import { getTodayFormatted, formatDateShort, formatDateMedium, formatDateLong, parseDateLocal } from '../../shared/utils/dates';
+import { darkenColor } from '../../shared/utils/colors';
+import { layoutHeaderDateLabels } from './headerDateLabels';
 import { isValidDateFormat } from '../../shared/utils/validation';
 import { ChartLegend } from './ChartLegend';
 import { ChartSettings } from './ChartSettings';
@@ -160,6 +162,18 @@ export function GanttChart({
 
   // When months are shown, push year/quarter labels up to make room for month row
   const headerLabelY = showMonths ? topMargin - 25 : topMargin - 15;
+
+  // v0.37.0: the date labels above the today and finish-date lines share one row; layoutHeaderDateLabels keeps them
+  // apart when the dates are close. The finish label is the line's colour at half brightness: the default line,
+  // #00ff00, is 1.37:1 on white as text, and every preset's half-brightness colour is at least 5.1:1.
+  const todayLabelText = showTodayLine && todayX ? formatDateShort(todayDateString) : null;
+  const finishLabelText = showFinishDateLine && finishDateX && projectFinishDate ? formatDateMedium(projectFinishDate) : null;
+  const headerLabels = layoutHeaderDateLabels(
+    todayLabelText && todayX ? { x: todayX, text: todayLabelText } : null,
+    finishLabelText && finishDateX ? { x: finishDateX, text: finishLabelText } : null,
+    chartWidth
+  );
+  const finishLabelColor = darkenColor(chartColors.finishDateLine, 0.5);
 
   // Compute derived flags once for use in Legend and Settings
   const hasProjectFinishDate = !!projectFinishDate;
@@ -352,25 +366,43 @@ export function GanttChart({
                   x1={todayX} y1={topMargin - 10} x2={todayX} y2={chartHeight}
                   stroke={chartColors.todayLine} strokeWidth={displaySettings.verticalLineWidth}
                 />
-                <text
-                  x={todayX}
-                  y={headerLabelY - 14}
-                  fontSize="11"
-                  fill={chartColors.todayLine}
-                  textAnchor="middle"
-                  fontWeight="600"
-                >
-                  {formatDateShort(todayDateString)}
-                </text>
+                {headerLabels.today && (
+                  <text
+                    x={headerLabels.today.x}
+                    y={headerLabelY - 14}
+                    fontSize="11"
+                    fill={chartColors.todayLine}
+                    textAnchor={headerLabels.today.anchor}
+                    fontWeight="600"
+                  >
+                    {todayLabelText}
+                  </text>
+                )}
               </g>
             )}
 
-            {/* Project finish date line */}
+            {/* Project finish date line + label (label v0.37.0) */}
             {showFinishDateLine && finishDateX && (
-              <line
-                x1={finishDateX} y1={topMargin - 10} x2={finishDateX} y2={chartHeight}
-                stroke={chartColors.finishDateLine} strokeWidth={displaySettings.verticalLineWidth}
-              />
+              <g>
+                <line
+                  x1={finishDateX} y1={topMargin - 10} x2={finishDateX} y2={chartHeight}
+                  stroke={chartColors.finishDateLine} strokeWidth={displaySettings.verticalLineWidth}
+                />
+                {headerLabels.finish && projectFinishDate && (
+                  <text
+                    className="finish-date-label"
+                    x={headerLabels.finish.x}
+                    y={headerLabelY - 14}
+                    fontSize="11"
+                    fill={finishLabelColor}
+                    textAnchor={headerLabels.finish.anchor}
+                    fontWeight="600"
+                  >
+                    <title>{`Project finish date: ${formatDateLong(projectFinishDate)}`}</title>
+                    {finishLabelText}
+                  </text>
+                )}
+              </g>
             )}
 
             {/* Year labels */}

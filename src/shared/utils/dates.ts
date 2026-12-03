@@ -23,6 +23,15 @@ export function formatDateShort(dateStr: string): string {
 }
 
 /**
+ * Format a date string (YYYY-MM-DD) to medium format (e.g., "Jan 15, 2026"). v0.37.0: the finish-date label.
+ */
+export function formatDateMedium(dateStr: string): string {
+  const [year, month, day] = dateStr.split('-').map(Number);
+  const date = new Date(year, month - 1, day);
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+/**
  * Format a date string (YYYY-MM-DD) to long format (e.g., "January 15, 2026")
  */
 export function formatDateLong(dateStr: string): string {

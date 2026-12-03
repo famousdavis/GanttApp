@@ -216,7 +216,10 @@ export function GanttChart({
         onDeleteSnapshot={snapshot.onDeleteSnapshot}
       />
 
-      <div ref={chartRef}>
+      {/* The copied image is this element's box, so it hugs its content (v0.36.3): as a plain block it spanned the column
+          (1,536 px past 1,600 px windows) around a 1,168 px chart, and the image carried up to 368 px of blank space on
+          the right. Never wider than the column. */}
+      <div ref={chartRef} style={{ width: 'fit-content', maxWidth: '100%' }}>
         {/* The header row and the chart card share one block as wide as the card (FRAME26 pass 3 G3, v0.36.0), so Date
             Prepared and the copy button end at the card's right edge, not at the column's (368 px past the card at
             1920). The legend below stays outside it: it is wider than the card. Never wider than the column. */}

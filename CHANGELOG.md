@@ -1,5 +1,16 @@
 # Change Log
 
+## Version 0.36.3 (2026-12-03)
+
+### Fixed
+
+- **A copied chart image no longer has a wide blank strip on the right on a large screen.** Copy Chart as Image copied a box as wide as the page, but the chart is always the same width, so in a window wider than about 1,230 px the image carried blank space after the chart: 368 px (about a quarter of the image) in a window 1,600 px or wider, and 238 px in a 1,470 px window. The copied box now ends at the chart's edge, so the image is the same size on any screen wide enough to show the whole chart: 1,168 px plus the legend's height. In a narrower window it is as wide as the page, as before. The page itself looks the same.
+
+### Internal
+
+- **`GanttChart.tsx`:** the element `copyChartAsImage` hands to html2canvas is `width: fit-content; max-width: 100%`, where it was a plain block. It has been a block since the chart was written; it showed only once the SPERT® Suite frame widened the page column from 1,136 px to 1,536 px in version 0.34.0.
+- **Tested in 3,018 automated tests in 150 files, all passing (3,015 before).** The new `GanttChart.copyImage.test.tsx` clicks the copy button with html2canvas mocked and checks the element it receives: it sizes to its content, holds the header, chart and legend, and leaves the copy button out. With the fix undone, the sizing test fails. Measured in Chrome on the development build at 1,920, 1,470 and 1,024 px windows, with every legend entry shown.
+
 ## Version 0.36.2 (2026-12-01)
 
 ### Fixed

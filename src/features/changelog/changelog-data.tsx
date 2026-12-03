@@ -15,6 +15,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '0.36.4',
+    date: 'December 3, 2026',
+    items: [
+      <><strong>Fixed</strong> &mdash; The project finish date&apos;s line now appears even when the finish date is after the last release. The chart&apos;s time axis ran only from the earliest release start to the latest release finish and the line was drawn only inside it, while the legend still listed &ldquo;Project Finish Date&rdquo;. Now, while Show Finish Date is on, the axis reaches the project finish date, so the line is always drawn; the bars take up less of the width to make room. Unticking Show Finish Date gives back the tighter chart.</>,
+      <><strong>Changed</strong> &mdash; The status-date warning in Chart Settings now says the chart reaches the project finish date while Show Finish Date is on.</>,
+      <><strong>Internal</strong> &mdash; <code>useChartCalculations</code> takes <code>showFinishDateLine</code>; while it is on and there are releases, a valid project finish date joins the span. Nothing new is stored. New shared test helper <code>src/test/renderGanttChart.tsx</code>.</>,
+      <><strong>Note</strong> &mdash; Tested in 3,030 automated tests in 151 files, all passing (3,018 before). Each change was undone on its own to see its tests fail. Checked in Chrome with a finish date three months after the last release, with Show Finish Date on and off.</>,
+    ],
+  },
+  {
     version: '0.36.3',
     date: 'December 3, 2026',
     items: [

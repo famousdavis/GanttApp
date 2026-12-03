@@ -236,7 +236,7 @@ export function ChartSettings({
             )}
             {!statusDateDraftInvalid && statusDateOutOfRange && (
               <p style={{ margin: '0.5rem 0 0', fontSize: '0.85rem', color: '#d97706' }}>
-                This status date falls outside the chart&apos;s date range, so no line is drawn. Pick a date between the earliest start and the latest finish.
+                This status date falls outside the chart&apos;s date range, so no line is drawn. Pick a date between the earliest start and the latest finish, or the project finish date while Show Finish Date is on.
               </p>
             )}
           </div>

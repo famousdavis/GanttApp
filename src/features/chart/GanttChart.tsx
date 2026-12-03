@@ -143,7 +143,7 @@ export function GanttChart({
 
   // Chart calculations (dimensions, date math, coordinate mapping)
   const { dimensions, dateInfo, finishDateInfo, dateToX, years, getReleaseColors, minLabelSpacing } =
-    useChartCalculations(releases, displaySettings, projectFinishDate, showMonths, todayDateOverride);
+    useChartCalculations(releases, displaySettings, projectFinishDate, showMonths, todayDateOverride, showFinishDateLine);
   const { chartWidth, chartHeight, leftMargin, topMargin, barHeight, rowHeight } = dimensions;
   const { todayX, todayDateString, quarterBoundaries, monthBoundaries } = dateInfo;
   const { finishDateX } = finishDateInfo;

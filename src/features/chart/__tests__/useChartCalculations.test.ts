@@ -7,6 +7,7 @@ import { renderHook } from '@testing-library/react';
 import { useChartCalculations } from '../useChartCalculations';
 import { Release, ChartDisplaySettings } from '../../../shared/types/models';
 import { DEFAULT_DISPLAY_SETTINGS } from '../../../shared/utils/colors';
+import { parseDateLocal } from '../../../shared/utils/dates';
 
 function makeRelease(overrides: Partial<Release> = {}): Release {
   return {
@@ -234,6 +235,63 @@ describe('useChartCalculations', () => {
 
       expect(result.current.finishDateInfo.finishDateInRange).toBe(false);
       expect(result.current.finishDateInfo.finishDateX).toBeNull();
+    });
+  });
+
+  // v0.36.4: while Show Finish Date is on, the span reaches the project finish date, so its line is always drawn.
+  describe('the span reaches the finish date while its line is shown', () => {
+    const releases = [makeRelease({ startDate: '2026-01-01', lateFinishDate: '2026-06-01' })];
+    const plotRight = 1100 - 50; // chartWidth - rightMargin
+    const plotLeft = 280; // leftMargin
+    const calc = (finish: string | undefined, show: boolean | undefined, today?: string, rels = releases) =>
+      renderHook(() => useChartCalculations(rels, defaultSettings, finish, false, today, show)).result.current;
+
+    it('extends the span to a finish date after the last release, and draws the line at its right end', () => {
+      const c = calc('2027-01-01', true);
+      expect(c.dateInfo.minDate).toBe(parseDateLocal('2026-01-01'));
+      expect(c.dateInfo.maxDate).toBe(parseDateLocal('2027-01-01'));
+      expect(c.finishDateInfo.finishDateInRange).toBe(true);
+      expect(c.finishDateInfo.finishDateX).toBe(plotRight);
+    });
+
+    it('extends the span to a finish date before the first release, and draws the line at its left end', () => {
+      const c = calc('2025-09-01', true);
+      expect(c.dateInfo.minDate).toBe(parseDateLocal('2025-09-01'));
+      expect(c.dateInfo.maxDate).toBe(parseDateLocal('2026-06-01'));
+      expect(c.finishDateInfo.finishDateX).toBe(plotLeft);
+    });
+
+    it('leaves the span alone when the finish date is already inside it', () => {
+      const without = calc(undefined, true);
+      const inside = calc('2026-03-15', true);
+      expect(inside.dateInfo.minDate).toBe(without.dateInfo.minDate);
+      expect(inside.dateInfo.maxDate).toBe(without.dateInfo.maxDate);
+      expect(inside.finishDateInfo.finishDateInRange).toBe(true);
+    });
+
+    it('with the line hidden, the span is the releases\' alone, as before', () => {
+      for (const show of [false, undefined]) {
+        const c = calc('2027-01-01', show);
+        expect(c.dateInfo.maxDate).toBe(parseDateLocal('2026-06-01'));
+        expect(c.finishDateInfo.finishDateX).toBeNull();
+      }
+    });
+
+    it('ignores a finish date that does not parse, so nothing becomes NaN', () => {
+      const c = calc('2027-02-30x', true);
+      expect(c.dateInfo.maxDate).toBe(parseDateLocal('2026-06-01'));
+      expect(Number.isNaN(c.dateInfo.dateRange)).toBe(false);
+    });
+
+    it('with no releases the span stays empty, as before', () => {
+      const c = calc('2027-01-01', true, undefined, []);
+      expect(c.dateInfo.minDate).toBe(Infinity);
+      expect(c.dateInfo.maxDate).toBe(-Infinity);
+    });
+
+    it('a status date between the last release and the finish date is drawn once the span reaches it', () => {
+      expect(calc('2027-01-01', false, '2026-09-01').dateInfo.todayX).toBeNull();
+      expect(calc('2027-01-01', true, '2026-09-01').dateInfo.todayX).not.toBeNull();
     });
   });
 

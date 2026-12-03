@@ -15,6 +15,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '0.38.0',
+    date: 'December 3, 2026',
+    items: [
+      <><strong>Added</strong> &mdash; The project finish date can be set and changed in Chart Settings, in a date field beside Show Finish Date, as well as on the Projects tab. It is saved when you leave the field or press Enter; emptying the field removes the finish date.</>,
+      <><strong>Added</strong> &mdash; Show Finish Date is always shown in Chart Settings; it was hidden until the project had a finish date. Entering a project&apos;s first finish date ticks it if it had been unticked, so the date appears on the chart at once.</>,
+      <><strong>Changed</strong> &mdash; A half-typed or out-of-range finish date never replaces the saved one: the field is outlined in red and says what is wrong, and that the saved date is unchanged. A date outside the project&apos;s work week shows the same amber note as on the Projects tab.</>,
+      <><strong>Internal</strong> &mdash; <code>ChartSettings</code> takes the shown project&apos;s current finish date (not the date the chart draws, which is a snapshot&apos;s while one is open) and a setter; new <code>withProjectFinishDate</code>. Nothing new is stored.</>,
+      <><strong>Note</strong> &mdash; Tested in 3,063 automated tests in 153 files, all passing (3,047 before). Each change was undone on its own to see its tests fail. Checked in Chrome: a first date saved, ticked Show Finish Date and drew the labelled line; a half-typed date kept the saved one.</>,
+    ],
+  },
+  {
     version: '0.37.0',
     date: 'December 3, 2026',
     items: [

@@ -81,6 +81,13 @@ export interface ChartSettingsGroupProps {
    */
   liveTodayDateOverride: string;
   setTodayDateOverride: (date: string) => void;
+  /**
+   * v0.38.0 — the shown project's CURRENT finish date ('' = none), bound to the Chart Settings field. Live, not the
+   * effective value, for the same reason as liveTodayDateOverride.
+   */
+  liveProjectFinishDate: string;
+  /** Sets the shown project's finish date; '' removes it. */
+  setProjectFinishDate: (date: string) => void;
   showFinishDateLine: boolean;
   setShowFinishDateLine: (show: boolean) => void;
   preparedBy: string;
@@ -498,6 +505,7 @@ export function GanttChart({
 
       {/* Chart Settings */}
       <ChartSettings
+        key={selectedProjectId}
         showColorSettings={settings.showColorSettings}
         setShowColorSettings={settings.setShowColorSettings}
         showTodayLine={showTodayLine}
@@ -511,7 +519,9 @@ export function GanttChart({
         setShowMostLikelyLine={settings.setShowMostLikelyLine}
         showMonths={showMonths}
         setShowMonths={settings.setShowMonths}
-        hasProjectFinishDate={hasProjectFinishDate}
+        projectFinishDate={settings.liveProjectFinishDate}
+        setProjectFinishDate={settings.setProjectFinishDate}
+        workDays={workDays}
         hasMostLikelyReleases={hasMostLikelyReleases}
         displaySettings={displaySettings}
         setDisplaySettings={settings.setDisplaySettings}

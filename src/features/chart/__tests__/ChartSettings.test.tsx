@@ -23,7 +23,8 @@ describe('ChartSettings', () => {
     statusDateOutOfRange: false,
     showFinishDateLine: false,
     setShowFinishDateLine: vi.fn(),
-    hasProjectFinishDate: false,
+    projectFinishDate: '',
+    setProjectFinishDate: vi.fn(),
     hasMostLikelyReleases: false,
     showMostLikelyLine: false,
     setShowMostLikelyLine: vi.fn(),
@@ -79,18 +80,20 @@ describe('ChartSettings', () => {
 
   it('shows Show Finish Date checkbox when project has finish date', () => {
     renderWithTheme(
-      <ChartSettings {...defaultProps} showColorSettings={true} hasProjectFinishDate={true} />
+      <ChartSettings {...defaultProps} showColorSettings={true} projectFinishDate="2027-08-31" />
     );
 
     expect(screen.getByText('Show Finish Date')).toBeInTheDocument();
   });
 
-  it('hides Show Finish Date checkbox when no finish date', () => {
+  // v0.38.0: it used to be hidden here, so nothing in Chart Settings showed a new user where a finish date is set.
+  it('shows Show Finish Date and its date field even when the project has no finish date', () => {
     renderWithTheme(
-      <ChartSettings {...defaultProps} showColorSettings={true} hasProjectFinishDate={false} />
+      <ChartSettings {...defaultProps} showColorSettings={true} projectFinishDate="" />
     );
 
-    expect(screen.queryByText('Show Finish Date')).not.toBeInTheDocument();
+    expect(screen.getByText('Show Finish Date')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Project finish date/)).toHaveValue('');
   });
 
   it('calls setShowTodayLine when checkbox is toggled', () => {
@@ -125,6 +128,125 @@ describe('ChartSettings', () => {
     // v0.27.0 (Pass 4, A3): useBufferedField commits on blur, not on change.
     fireEvent.blur(input);
     expect(setPrepared).toHaveBeenCalledWith('Jane');
+  });
+
+  // v0.38.0 — the project finish date, editable beside Show Finish Date
+  describe('project finish date (v0.38.0)', () => {
+    const field = () => screen.getByLabelText(/Project finish date/);
+    /** A date input reports a half-typed date as '' and flags it with validity.badInput; jsdom never sets the flag. */
+    const typeHalfDate = () => {
+      Object.defineProperty(field(), 'validity', { value: { badInput: true }, configurable: true });
+      fireEvent.change(field(), { target: { value: '' } });
+    };
+
+    it('is a 2000–2050 date field showing the project\'s finish date', () => {
+      renderWithTheme(<ChartSettings {...defaultProps} showColorSettings={true} projectFinishDate="2027-08-31" />);
+      expect(field()).toHaveAttribute('type', 'date');
+      expect(field()).toHaveAttribute('min', '2000-01-01');
+      expect(field()).toHaveAttribute('max', '2050-12-31');
+      expect(field()).toHaveValue('2027-08-31');
+    });
+
+    it('saves a valid date when the field is left', () => {
+      const set = vi.fn();
+      renderWithTheme(<ChartSettings {...defaultProps} showColorSettings={true} setProjectFinishDate={set} />);
+      fireEvent.change(field(), { target: { value: '2027-09-30' } });
+      expect(set).not.toHaveBeenCalled();
+      fireEvent.blur(field());
+      expect(set).toHaveBeenCalledWith('2027-09-30');
+    });
+
+    it('clears the finish date when the field is emptied', () => {
+      const set = vi.fn();
+      renderWithTheme(
+        <ChartSettings {...defaultProps} showColorSettings={true} projectFinishDate="2027-08-31" setProjectFinishDate={set} />
+      );
+      fireEvent.change(field(), { target: { value: '' } });
+      fireEvent.blur(field());
+      expect(set).toHaveBeenCalledWith('');
+    });
+
+    it('keeps the saved date when a half-typed date is left, and says so', () => {
+      const set = vi.fn();
+      renderWithTheme(
+        <ChartSettings {...defaultProps} showColorSettings={true} projectFinishDate="2027-08-31" setProjectFinishDate={set} />
+      );
+      typeHalfDate();
+      fireEvent.blur(field());
+      expect(set).not.toHaveBeenCalled();
+      expect(screen.getByText(/Please enter a complete date\. The saved date is unchanged\./)).toBeInTheDocument();
+      expect(field()).toHaveAttribute('aria-invalid', 'true');
+    });
+
+    it('keeps the saved date when the year is outside 2000–2050', () => {
+      const set = vi.fn();
+      renderWithTheme(
+        <ChartSettings {...defaultProps} showColorSettings={true} projectFinishDate="2027-08-31" setProjectFinishDate={set} />
+      );
+      fireEvent.change(field(), { target: { value: '1999-12-31' } });
+      fireEvent.blur(field());
+      expect(set).not.toHaveBeenCalled();
+      expect(screen.getByText(/Date must be between 2000 and 2050/)).toBeInTheDocument();
+    });
+
+    it('does not save when the date is unchanged', () => {
+      const set = vi.fn();
+      renderWithTheme(
+        <ChartSettings {...defaultProps} showColorSettings={true} projectFinishDate="2027-08-31" setProjectFinishDate={set} />
+      );
+      fireEvent.focus(field());
+      fireEvent.blur(field());
+      expect(set).not.toHaveBeenCalled();
+    });
+
+    it('ticks Show Finish Date when a first finish date is entered', () => {
+      const tick = vi.fn();
+      renderWithTheme(
+        <ChartSettings {...defaultProps} showColorSettings={true} showFinishDateLine={false} setShowFinishDateLine={tick} />
+      );
+      fireEvent.change(field(), { target: { value: '2027-09-30' } });
+      fireEvent.blur(field());
+      expect(tick).toHaveBeenCalledWith(true);
+    });
+
+    it('leaves Show Finish Date alone when changing or clearing an existing date', () => {
+      const tick = vi.fn();
+      const { unmount } = renderWithTheme(
+        <ChartSettings {...defaultProps} showColorSettings={true} projectFinishDate="2027-08-31" showFinishDateLine={false} setShowFinishDateLine={tick} />
+      );
+      fireEvent.change(field(), { target: { value: '2027-09-30' } });
+      fireEvent.blur(field());
+      unmount();
+      renderWithTheme(
+        <ChartSettings {...defaultProps} showColorSettings={true} projectFinishDate="2027-08-31" showFinishDateLine={false} setShowFinishDateLine={tick} />
+      );
+      fireEvent.change(field(), { target: { value: '' } });
+      fireEvent.blur(field());
+      expect(tick).not.toHaveBeenCalled();
+    });
+
+    it('warns, without blocking, when the date falls outside the project\'s work week', () => {
+      renderWithTheme(
+        <ChartSettings {...defaultProps} showColorSettings={true} projectFinishDate="2027-08-28" workDays={[1, 2, 3, 4, 5]} />
+      );
+      expect(screen.getByText(/Project finish date: Falls on Saturday/)).toBeInTheDocument();
+    });
+
+    it('drops the half-typed message when the saved date changes elsewhere', () => {
+      const { rerender } = renderWithTheme(
+        <ChartSettings {...defaultProps} showColorSettings={true} projectFinishDate="2027-08-31" />
+      );
+      typeHalfDate();
+      fireEvent.blur(field());
+      expect(screen.getByText(/Please enter a complete date/)).toBeInTheDocument();
+      rerender(
+        <ThemeProvider>
+          <ChartSettings {...defaultProps} showColorSettings={true} projectFinishDate="2027-10-15" />
+        </ThemeProvider>
+      );
+      expect(screen.queryByText(/Please enter a complete date/)).not.toBeInTheDocument();
+      expect(field()).toHaveValue('2027-10-15');
+    });
   });
 
   // v0.28.0 — status date input

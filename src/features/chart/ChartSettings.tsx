@@ -4,12 +4,13 @@
 
 // Chart settings panel with display options, colors, and presets
 
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { ChartColors, ChartDisplaySettings } from '../../shared/types';
 import { useTheme } from '../../context/ThemeContext';
 import { ColorSwatchPicker, GrayscaleSwatchPicker, PresetButtonGroup } from '../../shared/components/ColorPickers';
 import { COLOR_PRESETS } from '../../shared/utils/colors';
-import { sanitizeString, isValidDateFormat } from '../../shared/utils/validation';
+import { sanitizeString, isValidDateFormat, getWorkDayWarning } from '../../shared/utils/validation';
+import { finishDateError } from '../projects/ProjectDialog';
 import { useBufferedField } from '../../shared/hooks';
 
 interface ChartSettingsProps {
@@ -28,7 +29,16 @@ interface ChartSettingsProps {
   setShowMostLikelyLine: (show: boolean) => void;
   showMonths: boolean;
   setShowMonths: (show: boolean) => void;
-  hasProjectFinishDate: boolean;
+  /**
+   * v0.38.0 — the shown project's CURRENT finish date ('' = none), bound to the field beside Show Finish Date. The live
+   * value, not the effective one: while a snapshot is open the chart draws the snapshot's frozen date, but the field
+   * keeps showing (and editing) the project's own.
+   */
+  projectFinishDate: string;
+  /** Sets the shown project's finish date; '' removes it. */
+  setProjectFinishDate: (date: string) => void;
+  /** The shown project's effective work week, for the non-working-day warning. */
+  workDays?: number[];
   hasMostLikelyReleases: boolean;
   displaySettings: ChartDisplaySettings;
   setDisplaySettings: (settings: ChartDisplaySettings) => void;
@@ -55,7 +65,9 @@ export function ChartSettings({
   setShowMostLikelyLine,
   showMonths,
   setShowMonths,
-  hasProjectFinishDate,
+  projectFinishDate,
+  setProjectFinishDate,
+  workDays,
   hasMostLikelyReleases,
   displaySettings,
   setDisplaySettings,
@@ -91,6 +103,39 @@ export function ChartSettings({
   });
 
   const statusDateDraftInvalid = statusDateField.draft !== '' && !isValidDateFormat(statusDateField.draft);
+
+  // v0.38.0 — the project finish date, editable here as well as on the Projects tab. Buffered like the status date,
+  // with one difference: an invalid entry KEEPS the saved date instead of clearing it, because clearing a status date
+  // only moves a line while clearing a finish date deletes project data. A date input reports a half-typed date as ''
+  // — the same as a deliberate clear — so `validity.badInput` is what tells them apart.
+  const [finishDateBadInput, setFinishDateBadInput] = useState(false);
+  // A saved date that changes from elsewhere (the Projects tab) ends any half-typed entry here.
+  const [prevProjectFinishDate, setPrevProjectFinishDate] = useState(projectFinishDate);
+  if (projectFinishDate !== prevProjectFinishDate) {
+    setPrevProjectFinishDate(projectFinishDate);
+    setFinishDateBadInput(false);
+  }
+  const finishDateField = useBufferedField({
+    storeValue: projectFinishDate,
+    onCommit: (value) => {
+      if (value === projectFinishDate) return;
+      setProjectFinishDate(value);
+      // A first finish date should show at once: tick Show Finish Date if it had been unticked.
+      if (value !== '' && projectFinishDate === '' && !showFinishDateLine) setShowFinishDateLine(true);
+    },
+    sanitize: (v) => {
+      if (finishDateBadInput) return projectFinishDate;
+      return v === '' || isValidDateFormat(v) ? v : projectFinishDate;
+    },
+  });
+  const finishDateMessage = finishDateBadInput
+    ? 'Please enter a complete date'
+    : finishDateField.draft !== '' && !isValidDateFormat(finishDateField.draft)
+      ? (finishDateError(finishDateField.draft) || 'Please enter a valid date')
+      : '';
+  const finishDateWorkDayWarning = !finishDateMessage && finishDateField.draft
+    ? getWorkDayWarning(finishDateField.draft, workDays)
+    : '';
 
   return (
     <div style={{ marginTop: '2rem' }}>
@@ -157,8 +202,10 @@ export function ChartSettings({
                   }}
                 />
               </div>
-              {hasProjectFinishDate && (
-                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+              {/* v0.38.0: always shown, with the project's finish date beside it. It was hidden until the project had a
+                  finish date, so nothing here pointed a new user to where one is set. */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', whiteSpace: 'nowrap' }}>
                   <input
                     name="showFinishDateLine"
                     type="checkbox"
@@ -168,7 +215,34 @@ export function ChartSettings({
                   />
                   <span>Show Finish Date</span>
                 </label>
-              )}
+                <input
+                  name="projectFinishDate"
+                  aria-label="Project finish date — leave blank for none"
+                  aria-invalid={finishDateMessage ? true : undefined}
+                  title="The finish date of the project shown on this chart. You can also set it on the Projects tab."
+                  type="date"
+                  className={finishDateField.draft ? 'has-value' : ''}
+                  value={finishDateField.draft}
+                  onChange={(e) => {
+                    setFinishDateBadInput(e.target.validity?.badInput === true);
+                    finishDateField.handleChange(e);
+                  }}
+                  onFocus={finishDateField.handleFocus}
+                  onBlur={finishDateField.handleBlur}
+                  onKeyDown={finishDateField.handleKeyDown}
+                  min="2000-01-01"
+                  max="2050-12-31"
+                  style={{
+                    padding: '0.3rem 0.5rem',
+                    border: `1px solid ${finishDateMessage ? '#dc2626' : colors.inputBorder}`,
+                    borderRadius: '4px',
+                    fontSize: '0.9rem',
+                    background: colors.inputBg,
+                    color: colors.text,
+                    width: '150px'
+                  }}
+                />
+              </div>
               {hasMostLikelyReleases && (
                 <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
                   <input
@@ -237,6 +311,17 @@ export function ChartSettings({
             {!statusDateDraftInvalid && statusDateOutOfRange && (
               <p style={{ margin: '0.5rem 0 0', fontSize: '0.85rem', color: '#d97706' }}>
                 This status date falls outside the chart&apos;s date range, so no line is drawn. Pick a date between the earliest start and the latest finish, or the project finish date while Show Finish Date is on.
+              </p>
+            )}
+            {/* v0.38.0 — finish-date feedback: the saved date is kept while this shows. */}
+            {finishDateMessage && (
+              <p style={{ margin: '0.5rem 0 0', fontSize: '0.85rem', color: '#dc2626' }}>
+                Project finish date: {finishDateMessage}. The saved date is unchanged.
+              </p>
+            )}
+            {finishDateWorkDayWarning && (
+              <p style={{ margin: '0.5rem 0 0', fontSize: '0.85rem', color: '#d97706' }}>
+                Project finish date: {finishDateWorkDayWarning}
               </p>
             )}
           </div>

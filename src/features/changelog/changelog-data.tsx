@@ -15,6 +15,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '0.38.1',
+    date: 'December 3, 2026',
+    items: [
+      <><strong>Changed</strong> &mdash; In the chart legend, Most Likely Finish now comes right after Delivery Uncertainty instead of last. Today&apos;s Date (or Status Date) and Project Finish Date span the whole project, while a Most Likely Finish line is drawn for each release, inside its delivery-uncertainty window, so it belongs with the release entries.</>,
+      <><strong>Note</strong> &mdash; Tested in 3,064 automated tests in 153 files, all passing (3,063 before). The new test checks the legend&apos;s order and fails against version 0.38.0&apos;s legend.</>,
+    ],
+  },
+  {
     version: '0.38.0',
     date: 'December 3, 2026',
     items: [

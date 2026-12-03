@@ -1,5 +1,16 @@
 # Change Log
 
+## Version 0.38.1 (2026-12-03)
+
+### Changed
+
+- **In the chart legend, Most Likely Finish now comes right after Delivery Uncertainty.** It used to come last, after Today's Date (or Status Date) and Project Finish Date. Those two lines span the whole project, while a Most Likely Finish line is drawn for each release, inside that release's delivery-uncertainty window, so it belongs with the release entries. The legend now reads: Completed, In Progress, Design, Code, Test, Delivery Uncertainty, Most Likely Finish, Today's Date, Project Finish Date. Copied chart images show the same order.
+
+### Internal
+
+- **`ChartLegend.tsx`:** the Most Likely Finish entry moved unchanged, and the order comment above the legend now names every entry.
+- **Tested in 3,064 automated tests in 153 files, all passing (3,063 before).** The new test renders every legend entry and checks their order; against the legend as it was in version 0.38.0, it fails. Checked in Chrome on the development build: the order is as above, and clicking Most Likely Finish still opens its label for editing.
+
 ## Version 0.38.0 (2026-12-03)
 
 ### Added

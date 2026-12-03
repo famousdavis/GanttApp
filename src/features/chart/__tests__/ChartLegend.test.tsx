@@ -43,6 +43,35 @@ describe('ChartLegend', () => {
     hasActiveProject: false,
   };
 
+  // v0.38.1: Most Likely Finish is drawn per release, inside each release's uncertainty window, so it sits beside
+  // Delivery Uncertainty, before the two lines that span the whole project.
+  it('orders the entries: release statuses, then Most Likely Finish, then the project-wide lines', () => {
+    const { container } = render(
+      <ChartLegend
+        {...defaultProps}
+        hasCompletedReleases={true}
+        hasInProgressReleases={true}
+        showTodayLine={true}
+        showFinishDateLine={true}
+        hasProjectFinishDate={true}
+        showMostLikelyLine={true}
+        hasMostLikelyReleases={true}
+      />
+    );
+    const entries = Array.from((container.firstChild as HTMLElement).children)
+      .filter(el => !el.classList.contains('copy-image-button'))
+      .map(el => el.textContent);
+    expect(entries).toEqual([
+      'Completed',
+      'In Progress',
+      'Design, Code, Test',
+      'Delivery Uncertainty',
+      'Most Likely Finish',
+      "Today's Date",
+      'Project Finish Date',
+    ]);
+  });
+
   it('renders solid bar label', () => {
     render(<ChartLegend {...defaultProps} />);
 
@@ -428,8 +457,8 @@ describe('ChartLegend', () => {
       const buttons = screen.getAllByTitle('Reset to global label');
       expect(buttons).toHaveLength(5);
       // Clicking each in order should pass the correct key.
-      // Legend order: Completed → In Progress → Solid → Hatched → Today → Finish Date → Most Likely
-      // (Completed is not editable so buttons are: In Progress, Solid, Hatched, Finish Date, Most Likely)
+      // Legend order (v0.38.1): Completed → In Progress → Solid → Hatched → Most Likely → Today → Finish Date
+      // (Completed is not editable so buttons are: In Progress, Solid, Hatched, Most Likely, Finish Date)
       buttons.forEach(b => fireEvent.click(b));
       const calls = onClear.mock.calls.map(c => c[0]);
       // Assert set of keys (order is based on JSX order in legend)

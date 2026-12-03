@@ -77,7 +77,8 @@ function Harness() {
         setShowMostLikelyLine={vi.fn()}
         showMonths={false}
         setShowMonths={vi.fn()}
-        hasProjectFinishDate={false}
+        projectFinishDate=""
+        setProjectFinishDate={vi.fn()}
         hasMostLikelyReleases={false}
         displaySettings={DEFAULT_DISPLAY_SETTINGS}
         setDisplaySettings={vi.fn()}

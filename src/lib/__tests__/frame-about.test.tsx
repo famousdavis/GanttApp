@@ -42,6 +42,7 @@ describe('G2: Chart Settings wraps rather than running off the window at 125 % a
       setShowMonths: vi.fn(), chartColors: DEFAULT_CHART_COLORS, onColorsChange: vi.fn(), activePreset: 'default',
       displaySettings: DEFAULT_DISPLAY_SETTINGS, setDisplaySettings: vi.fn(), preparedBy: '', setPreparedBy: vi.fn(),
       showPreparedBy: true, setShowPreparedBy: vi.fn(),
+      projectFinishDate: '', setProjectFinishDate: vi.fn(),
     } as unknown as Parameters<typeof ChartSettings>[0];
     return render(<ChartSettings {...props} />, { wrapper: ThemeWrapper });
   }

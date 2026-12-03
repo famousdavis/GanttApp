@@ -56,6 +56,7 @@ describe('G5: the Chart Settings toggle is a real button', () => {
       setShowMonths: vi.fn(), chartColors: DEFAULT_CHART_COLORS, onColorsChange: vi.fn(), activePreset: 'default',
       displaySettings: DEFAULT_DISPLAY_SETTINGS, setDisplaySettings: vi.fn(), preparedBy: '', setPreparedBy: vi.fn(),
       showPreparedBy: false, setShowPreparedBy: vi.fn(),
+      projectFinishDate: '', setProjectFinishDate: vi.fn(),
     } as unknown as Parameters<typeof ChartSettings>[0];
     render(<ChartSettings {...props} />, { wrapper: ThemeWrapper });
     return { setShowColorSettings };

@@ -30,6 +30,7 @@ import { GanttChart } from '../src/features/chart/GanttChart';
 import { useChartEditing } from '../src/features/chart/useChartEditing';
 import { useSnapshots } from '../src/features/chart/useSnapshots';
 import { useEffectiveChartProps } from '../src/features/chart/useEffectiveChartProps';
+import { withProjectFinishDate } from '../src/features/chart/projectFinishDate';
 
 // Main App Component
 function AppContent() {
@@ -181,6 +182,13 @@ function AppContent() {
     finishDate: selectedProject?.finishDate,
     todayDateOverride: todayDateOverride || undefined
   }, selectedProject?.legendLabels);
+
+  // v0.38.0: set the shown project's finish date from Chart Settings ('' removes it).
+  const handleSetProjectFinishDate = useCallback((date: string) => {
+    if (!selectedProjectId) return;
+    const next = withProjectFinishDate(data, selectedProjectId, date);
+    if (next !== data) updateData(next);
+  }, [data, selectedProjectId, updateData]);
 
   // v16.1: clear a single per-project legend label override (↺ button handler)
   const handleClearProjectLabelOverride = useCallback((key: keyof ProjectLegendLabels) => {
@@ -377,6 +385,8 @@ function AppContent() {
                     setShowTodayLine,
                     liveTodayDateOverride: todayDateOverride,
                     setTodayDateOverride,
+                    liveProjectFinishDate: selectedProject?.finishDate ?? '',
+                    setProjectFinishDate: handleSetProjectFinishDate,
                     showFinishDateLine,
                     setShowFinishDateLine,
                     preparedBy: effective.preparedBy,

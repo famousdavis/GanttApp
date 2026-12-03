@@ -1,5 +1,23 @@
 # Change Log
 
+## Version 0.38.0 (2026-12-03)
+
+### Added
+
+- **The project finish date can be set and changed in Chart Settings,** in a date field beside Show Finish Date, as well as on the Projects tab. It sets the finish date of the project shown on the chart, and is saved when you leave the field or press Enter. Emptying the field removes the finish date.
+- **Show Finish Date is always shown in Chart Settings.** It was hidden until the project had a finish date, so nothing in Chart Settings showed a new user where one is set.
+- **Entering a project's first finish date ticks Show Finish Date** if it had been unticked, so the date appears on the chart at once. Changing or removing a date leaves the box as it is. Show Finish Date applies to all your projects.
+
+### Changed
+
+- **A half-typed or out-of-range finish date never replaces the saved one.** The field is outlined in red and says "Please enter a complete date" or "Date must be between 2000 and 2050", followed by "The saved date is unchanged." A date input reports a half-typed date as empty, the same as a deliberate clear, so the browser's own "incomplete" flag tells the two apart.
+- **A finish date outside the project's work week shows the same amber note as on the Projects tab,** without blocking it.
+
+### Internal
+
+- **`ChartSettings`** takes `projectFinishDate`, `setProjectFinishDate` and `workDays` in place of `hasProjectFinishDate`, and is keyed by the shown project so a half-typed entry never carries over to another project. `GanttChart` passes the shown project's current finish date (`liveProjectFinishDate`), not the date the chart draws: while a snapshot is open, the chart keeps the snapshot's date and the field edits the project's own, as the status-date field does. New `withProjectFinishDate` (`src/features/chart/projectFinishDate.ts`) sets the date; a removed date is written as `undefined`, as the Projects tab does. Nothing new is stored.
+- **Tested in 3,063 automated tests in 153 files, all passing (3,047 before).** Ten new Chart Settings tests cover the field, five cover `withProjectFinishDate`, and one renders the real chart. Each change was undone on its own to see its tests fail: ignoring the half-typed flag (1 failed), clearing on an out-of-range date (1), no automatic tick (1), passing the chart's drawn date instead of the project's (1), no date check in `withProjectFinishDate` (1), and saving an unchanged date (3). Checked in Chrome on the development build: typing a first finish date saved it, ticked Show Finish Date and drew the labelled line; deleting only the day part and leaving the field kept the saved date and showed the message.
+
 ## Version 0.37.0 (2026-12-03)
 
 ### Added

@@ -55,6 +55,7 @@ export function renderGanttChart({ releases = SAMPLE_RELEASES, projectFinishDate
           setShowTodayLine: fn(), liveTodayDateOverride: '', setTodayDateOverride: fn(), showFinishDateLine: false,
           setShowFinishDateLine: fn(), preparedBy: '', setPreparedBy: fn(), showPreparedBy: false, setShowPreparedBy: fn(),
           showMostLikelyLine: false, setShowMostLikelyLine: fn(), showMonths: false, setShowMonths: fn(),
+          liveProjectFinishDate: projectFinishDate ?? '', setProjectFinishDate: fn(),
           ...settings,
         }}
       />

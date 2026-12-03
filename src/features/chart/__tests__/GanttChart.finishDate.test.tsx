@@ -7,8 +7,8 @@
 // listed it, so a user saw "Project Finish Date" in the legend and no line. useChartCalculations.test.ts covers the
 // span itself; this proves the real chart passes the toggle through and draws the line.
 
-import { describe, it, expect } from 'vitest';
-import { screen } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { screen, fireEvent } from '@testing-library/react';
 import { renderGanttChart, SAMPLE_RELEASES } from '../../../test/renderGanttChart';
 import { DEFAULT_CHART_COLORS, COLOR_PRESETS, darkenColor } from '../../../shared/utils/colors';
 import { contrast } from '../../../test/frameTokens';
@@ -54,6 +54,22 @@ describe('the project finish date on the Gantt chart', () => {
 
   it('uses the sample releases the comments above assume', () => {
     expect(SAMPLE_RELEASES.map(r => [r.startDate, r.lateFinishDate])).toEqual([['2026-12-01', '2027-03-01']]);
+  });
+});
+
+// v0.38.0 — the finish-date field in Chart Settings, through the real chart.
+describe('the finish-date field in Chart Settings', () => {
+  it('shows the project\'s current date, not the date the chart draws (a snapshot\'s), and saves through the chart', () => {
+    const set = vi.fn();
+    renderGanttChart({
+      projectFinishDate: '2027-06-30', // what the chart draws, e.g. a snapshot's frozen date
+      settings: { showColorSettings: true, liveProjectFinishDate: '2027-09-15', setProjectFinishDate: set },
+    });
+    const field = screen.getByLabelText(/Project finish date/);
+    expect(field).toHaveValue('2027-09-15');
+    fireEvent.change(field, { target: { value: '2027-10-01' } });
+    fireEvent.blur(field);
+    expect(set).toHaveBeenCalledWith('2027-10-01');
   });
 });
 

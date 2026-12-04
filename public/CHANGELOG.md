@@ -1,5 +1,26 @@
 # Change Log
 
+## Version 0.38.2 (2026-12-03)
+
+### Changed: development tools only
+
+Nothing changes in how the app looks or works. Every package updated here is used only to build, test or check the app; none of them is part of what the browser loads.
+
+- **Vite 7.3.7** (was 7.3.5), the tool the automated tests run on. It fixes five published security advisories in Vite's development server: GHSA-587h-7wmj-h5pm (high), GHSA-698v-4r3x-3vcv, GHSA-r825-w8mm-5pxw and GHSA-rq7h-c2jc-7f22 (moderate), and GHSA-9jrq-w75r-8gcw (low).
+- **esbuild 0.28.2** (was 0.27.7), which Vite uses. It fixes GHSA-g7r4-m6w7-qqqr (low).
+- **@types/node 24.19.1** (was 24.12.2), still matching Node 24; **@testing-library/jest-dom 6.10.0** (was 6.9.1); and **eslint-plugin-sonarjs 4.2.2** (was 4.0.3), the code-complexity check.
+
+### Taken before the 60-day wait
+
+- **Vite 7.3.7 was published on 2026-10-06 at 05:11 UTC,** about 59 days before this release. It clears the suite's 60-day wait on 2026-12-05 at 05:11 UTC. William approved taking it early, on 2026-12-03: "Tonight, a day early." It is a development tool only, so this is his approval, not the security exception for shipped code. Every other version here was published more than 60 days ago.
+
+### Tested
+
+- **Each step changed exactly what was predicted before it ran.** Vite alone; then esbuild and its 26 platform packages; then @types/node with undici-types 7.24.6; then jest-dom; then sonarjs, with globals 17.13.0 and two new packages of its own, yaml 2.9.1 and @sonarsource/analyzer-commons-configurations 2.31.0-5284. In all, 33 packages changed and 2 were added; none was removed.
+- **npm audit: 31 distinct advisories, down from 37** (25 findings, down from 28). The 8 advisories in packages installed for production are unchanged. They are in @grpc/grpc-js and websocket-driver, which the app never loads in the browser.
+- **The code check reports the same 12 complexity findings under sonarjs 4.2.2 as under 4.0.3,** at the same lines with the same scores.
+- **3,064 automated tests in 153 files, all passing, none changed.** The type check and the production build pass.
+
 ## Version 0.38.1 (2026-12-03)
 
 ### Changed

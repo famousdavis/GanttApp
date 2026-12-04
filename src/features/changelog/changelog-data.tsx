@@ -15,6 +15,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '0.38.2',
+    date: 'December 3, 2026',
+    items: [
+      <><strong>Changed</strong> &mdash; Development tools only; nothing changes in how the app looks or works, and none of these packages is part of what the browser loads.</>,
+      <><strong>Security</strong> &mdash; Vite 7.3.7 (was 7.3.5), the tool the automated tests run on, fixes five published advisories in its development server (one high, three moderate, one low). esbuild 0.28.2 (was 0.27.7), which Vite uses, fixes one more (low).</>,
+      <><strong>Changed</strong> &mdash; @types/node 24.19.1 (was 24.12.2), @testing-library/jest-dom 6.10.0 (was 6.9.1) and eslint-plugin-sonarjs 4.2.2 (was 4.0.3).</>,
+      <><strong>Note</strong> &mdash; Vite 7.3.7 was published on 2026-10-06 at 05:11 UTC, about 59 days before this release, and clears the 60-day wait on 2026-12-05 at 05:11 UTC. William approved taking it early: &ldquo;Tonight, a day early.&rdquo; Every other version here was published more than 60 days ago.</>,
+      <><strong>Note</strong> &mdash; npm audit reports 31 distinct advisories, down from 37; the 8 in packages installed for production are unchanged. The code check reports the same 12 complexity findings as before. Tested in 3,064 automated tests in 153 files, all passing, none changed.</>,
+    ],
+  },
+  {
     version: '0.38.1',
     date: 'December 3, 2026',
     items: [

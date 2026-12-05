@@ -15,6 +15,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '0.38.3',
+    date: 'December 5, 2026',
+    items: [
+      <><strong>Added</strong> &mdash; You can now leave a project someone shared with you. On the Projects tab, a project you are a member of but do not own shows a Leave project button where its owner sees Delete. You are asked first; once you have left, the project goes from your list straight away, with its releases and snapshots, and a note says so. Nothing of the project is deleted: it stays with its owner and anyone else it is shared with, and its owner can add you back at any time.</>,
+      <><strong>Added</strong> &mdash; If a project cannot be left, you are told why (you are no longer a member of it, you are its owner, the server refused it, the server could not be reached, or something went wrong), and nothing changes.</>,
+      <><strong>Changed</strong> &mdash; Edits not yet saved wait while you leave a project: an edit to the project you are leaving is not sent after you have left it, and an edit to any other project is sent as soon as the Leave is done, or refused. After you leave a project, or its owner removes you, no save writes it again.</>,
+      <><strong>Note</strong> &mdash; Leaving removes only your own entry from the project&apos;s members, so the project&apos;s history of changes does not record it. Tested in 3,086 automated tests in 153 files, all passing (3,064 before); 20 of the 22 new tests fail against version 0.38.2, and the other two were proved by breaking each check on its own. The write was checked on the Firestore emulator against the security rules, with and without the new Leave rule.</>,
+    ],
+  },
+  {
     version: '0.38.2',
     date: 'December 3, 2026',
     items: [

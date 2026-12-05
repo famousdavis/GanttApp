@@ -10,6 +10,8 @@
 // are revealed by hover or by focus inside the tile (styles/projects-tab.css).
 // An archived tile shows Unarchive at rest, and the same click brings the
 // project back and opens it.
+// v0.38.3 (A-01): in Delete's place, a member who is not the project's owner
+// sees Leave project.
 
 import type { DragEvent } from 'react';
 import type { Project, ProjectColor } from '../../shared/types';
@@ -17,6 +19,7 @@ import { formatDateMDY, getEffectiveWorkDays, getWorkDayWarning } from '../../sh
 import { parseDateLocal } from '../../shared/utils/dates';
 import { DragHandle } from '../../shared/components/DragHandle';
 import { TrashIconButton } from '../../shared/components/TrashIconButton';
+import { LeaveIconButton } from '../../shared/components/LeaveIconButton';
 import { PencilIconButton } from '../../shared/components/PencilIconButton';
 import { ExportIconButton } from '../../shared/components/ExportIconButton';
 import { CloneIconButton } from '../../shared/components/CloneIconButton';
@@ -58,10 +61,13 @@ export interface ProjectTileProps {
   colorOpen: boolean;
   canDelete: boolean;
   canShare: boolean;
+  /** v0.38.3: a cloud project this user is a member of and not the owner of. */
+  canLeave?: boolean;
   dragging: boolean;
   onOpen: () => void;
   onDelete: () => void;
   onShare: () => void;
+  onLeave?: () => void;
   onExport: () => void;
   onEdit: () => void;
   onClone: () => void;
@@ -86,10 +92,12 @@ export function ProjectTile({
   colorOpen,
   canDelete,
   canShare,
+  canLeave = false,
   dragging,
   onOpen,
   onDelete,
   onShare,
+  onLeave,
   onExport,
   onEdit,
   onClone,
@@ -155,6 +163,7 @@ export function ProjectTile({
         {canDelete && (
           <TrashIconButton onClick={onDelete} ariaLabel="Delete project" title="Delete project" />
         )}
+        {canLeave && onLeave && <LeaveIconButton onClick={onLeave} />}
       </div>
       <p className="pt-meta" id={metaId}>
         <span>{releaseCountText(releaseCount)}</span>

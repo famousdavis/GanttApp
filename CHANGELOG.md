@@ -1,5 +1,22 @@
 # Change Log
 
+## Version 0.38.3 (2026-12-05)
+
+### Added
+
+- **You can now leave a project someone shared with you.** On the Projects tab, a project you are a member of but do not own shows a Leave project button where its owner sees Delete. You are asked first: you will no longer see the project or be able to open it, and its owner can add you back at any time, without asking you. Once you have left, the project goes from your list straight away, with its releases and snapshots, and a note says "You left “‹name›”." Nothing of the project is deleted: it stays with its owner and anyone else it is shared with.
+- **If a project cannot be left, you are told why, and nothing changes.** The note reads "You couldn’t leave “‹name›”: ‹reason›. Nothing was changed.", where the reason is that you are no longer a member of it, that you are its owner, that the server refused it, that the server could not be reached, or that something went wrong.
+
+### Changed
+
+- **Edits not yet saved wait while you leave a project.** An edit to the project you are leaving is not sent after you have left it; an edit to any other project is sent as soon as the Leave is done, or refused.
+- **After you leave a project, or its owner removes you, no save writes it again.** Before, a save in the moment before the project left the screen could try to write it back as a new project.
+
+### Note
+
+- Leaving removes only your own entry from the project's members. The project's history of changes does not record that you left: the security rules let a member who leaves change nothing else.
+- Tested in 3,086 automated tests in 153 files, all passing (3,064 before). Of the 22 new tests, 20 fail against version 0.38.2; the other two check that Leave is not offered to an owner or in local mode, and were proved by breaking each check on its own. The write was also checked on the Firestore emulator: the landing page's rules at version 2.15.14 allow it, and the rules before them refuse it.
+
 ## Version 0.38.2 (2026-12-03)
 
 ### Changed: development tools only

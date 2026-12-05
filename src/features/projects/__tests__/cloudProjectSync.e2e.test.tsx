@@ -97,6 +97,19 @@ const fake = vi.hoisted(() => {
   const projectOf = (path: string) => path.split('/').slice(0, 2).join('/');
   const roleOf = (project: Data | undefined) => (project?.members as Data | undefined)?.[UID] as string | undefined;
   const mayWrite = (project: Data | undefined) => ['owner', 'editor'].includes(roleOf(project) ?? '');
+  /**
+   * v0.38.3: the Leave statement (spert-landing-page firestore.rules at
+   * c45ff63, A-01). The document after the write differs from the one before
+   * only in `members`, which lost this user's key and nothing else.
+   */
+  const isOwnLeave = (project: Data, after: Data | undefined) => {
+    if (!after) return false;
+    const { members: before, ...rest } = project;
+    const { members: now, ...restAfter } = after;
+    const expected = { ...(before as Data) };
+    delete expected[UID];
+    return JSON.stringify(rest) === JSON.stringify(restAfter) && JSON.stringify(now) === JSON.stringify(expected);
+  };
   /** The rules, for one write of this user's, against the state before its batch. */
   const allowed = (op: Op, pre: Map<string, Data>): boolean => {
     if (!config.rules) return true;
@@ -106,6 +119,7 @@ const fake = vi.hoisted(() => {
     if (op.path.split('/').length > 2) return mayWrite(project); // a release or a snapshot
     if (op.op === 'delete') return roleOf(project) === 'owner'; // refused for a missing document too
     if (!project) return op.data?.owner === UID && (op.data?.members as Data | undefined)?.[UID] === 'owner';
+    if (roleOf(project) && roleOf(project) !== 'owner' && isOwnLeave(project, op.data)) return true;
     if (roleOf(project) === 'owner') return true;
     return roleOf(project) === 'editor' && op.data?.owner === project.owner
       && JSON.stringify(op.data?.members) === JSON.stringify(project.members);
@@ -1739,6 +1753,37 @@ describe('a project created in a cloud session that loaded normally, end to end'
       expect(tileButtons('Imported Plan')).toEqual(['Delete project']);
       const stored = JSON.parse(localStorage.getItem('ganttAppData')!) as AppData;
       expect(stored.projects.find((p) => p.id === 'imp1')?.owner).toBeUndefined();
+    });
+  });
+
+  // ---- v0.38.3 (A-01): a member leaves a project someone shared with them
+
+  describe('Leave project (v0.38.3)', () => {
+    it.each([
+      { role: 'editor', name: 'Editor Plan', id: 'p3', releaseId: 'r5' },
+      { role: 'viewer', name: 'Viewer Plan', id: 'p4', releaseId: 'r4' },
+    ])('as $role: the key goes, the project leaves the screen and the selection, and nothing is deleted', async ({ name, id, releaseId }) => {
+      seed({ editor: true, viewer: true });
+      await openCloud();
+      fireEvent.click(screen.getByLabelText(`Open releases for ${name}`)); // select it
+      await wait(50);
+      expect(selection.current).toBe(id);
+
+      fireEvent.click(within(tileOf(name)).getByRole('button', { name: 'Leave project' }));
+      fireEvent.click(within(screen.getByRole('dialog', { name: 'Leave this project?' })).getByRole('button', { name: 'Leave project' }));
+      await waitFor(() => expect(bannerText()).toContain(`You left “${name}”.`), { timeout: 3000 });
+      await wait(600);
+
+      expect(cloudDoc(`ganttapp_projects/${id}`)?.members).toEqual({ u3: 'owner' });
+      expect(onScreen()).not.toContain(name);
+      expect(probe.current!.data.releases.some((r) => r.id === releaseId)).toBe(false);
+      expect(selection.current).not.toBe(id);
+      // One write to the project (the Leave), none under it, and no delete anywhere.
+      expect(appWritesUnder(id)).toEqual([`set ganttapp_projects/${id}`]);
+      expect(fake.state.writes.filter((w) => w.by === 'app' && w.op === 'delete')).toEqual([]);
+      expect(refusedCommits()).toEqual([]);
+      expect(syncErrorNow()).toBeNull();
+      expect(onScreen()).toEqual(['Alpha', 'Beta', name === 'Editor Plan' ? 'Viewer Plan' : 'Editor Plan']);
     });
   });
 

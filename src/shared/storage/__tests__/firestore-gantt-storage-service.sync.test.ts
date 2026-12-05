@@ -1358,3 +1358,258 @@ describe('FirestoreGanttStorageServiceImpl — new projects, revokes and snapsho
     });
   });
 });
+
+// v0.38.3 (A-01): a member leaves a project someone shared with them. The
+// landing page's Leave rule allows a change to `members` only, and only the
+// caller's own key; a save that reaches the project after the Leave is refused.
+describe('FirestoreGanttStorageServiceImpl — Leave project (v0.38.3)', () => {
+  let service: FirestoreGanttStorageServiceImpl;
+  let onSaveResult: ReturnType<typeof vi.fn<(error: string | null) => void>>;
+  const revoked: string[] = [];
+  const onRevoked = (e: Event) => revoked.push((e as CustomEvent<{ projectId: string }>).detail.projectId);
+  /** A project u2 owns and shares with this user (u1). */
+  const seedShared = (id: string, name: string, role = 'editor', extra: Record<string, unknown> = {}) =>
+    seedProject(id, name, { owner: 'u2', members: { u2: 'owner', u1: role }, ...extra });
+  type LeaveWrite = Write & { fields?: Record<string, unknown> };
+  const deletes = () => fake.state.writes.filter((w) => w.op === 'delete').map((w) => w.path);
+  const hold = () => {
+    let release!: () => void;
+    const promise = new Promise<void>((resolve) => { release = resolve; });
+    return { hook: () => promise, release };
+  };
+  const settled = (p: Promise<unknown>) => {
+    const state = { done: false, error: null as unknown };
+    p.then(() => { state.done = true; }, (err: unknown) => { state.done = true; state.error = err; });
+    return state;
+  };
+  const reported = () => onSaveResult.mock.calls.map(([message]) => message).filter((m) => m !== null);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const s = fake.state;
+    s.docs.clear();
+    s.writes.length = 0;
+    s.reads.length = 0;
+    s.listeners.length = 0;
+    s.commits = 0;
+    s.commitHook = null;
+    s.failCommits = null;
+    s.readHook = null;
+    s.auth.currentUser = { uid: 'u1' };
+    revoked.length = 0;
+    window.addEventListener('ganttapp:project-revoked', onRevoked);
+    onSaveResult = vi.fn<(error: string | null) => void>();
+    service = new FirestoreGanttStorageServiceImpl({} as Firestore, 'u1', onSaveResult);
+  });
+
+  afterEach(() => {
+    service.dispose();
+    window.removeEventListener('ganttapp:project-revoked', onRevoked);
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  describe('the write', () => {
+    it.each(['editor', 'viewer'])('as %s: exactly { members.<uid>: deleteField() }, in a transaction, and nothing else', async (role) => {
+      seedShared('p1', 'Shared', role);
+      await service.loadAppData();
+      await service.leaveProject('p1');
+
+      const writes = projectWrites('p1') as LeaveWrite[];
+      expect(writes).toHaveLength(1);
+      expect(writes[0].via).toBe('transaction');
+      expect(writes[0].update).toBe(true);
+      expect(writes[0].fields).toEqual({ 'members.u1': { deleteField: true } });
+      expect(fake.state.docs.get('ganttapp_projects/p1')).toMatchObject({
+        owner: 'u2', members: { u2: 'owner' }, updatedAt: 'updated', _changeLog: [],
+      });
+    });
+
+    it("a member given the role 'owner' who is not the owner field may leave (the gate is the field)", async () => {
+      seedShared('p1', 'Shared', 'owner');
+      await service.loadAppData();
+      await service.leaveProject('p1');
+      expect((projectWrites('p1') as LeaveWrite[]).map((w) => w.fields)).toEqual([{ 'members.u1': { deleteField: true } }]);
+    });
+
+    it('refuses, writing nothing, the owner field and someone no longer a member', async () => {
+      const { LeaveNotAllowedError, leaveRefusalReason } = await import('../firestore-sharing');
+      seedProject('p1', 'Mine');
+      seedShared('p2', 'Shared');
+      await service.loadAppData();
+      // The owner has removed this user since the load.
+      fake.state.docs.set('ganttapp_projects/p2', { ...fake.state.docs.get('ganttapp_projects/p2'), members: { u2: 'owner' } });
+
+      const asOwner = await service.leaveProject('p1').catch((e: unknown) => e);
+      const asGone = await service.leaveProject('p2').catch((e: unknown) => e);
+      expect(asOwner).toBeInstanceOf(LeaveNotAllowedError);
+      expect(leaveRefusalReason(asOwner)).toBe('you are its owner');
+      expect(asGone).toBeInstanceOf(LeaveNotAllowedError);
+      expect(leaveRefusalReason(asGone)).toBe('you are no longer a member of it');
+      expect(fake.state.writes).toEqual([]);
+      expect(revoked).toEqual([]);
+    });
+
+    it("the refusal's reason comes from one table, never from the SDK's text", async () => {
+      const { leaveRefusalReason } = await import('../firestore-sharing');
+      expect(leaveRefusalReason(coded('permission-denied'))).toBe('the server refused it');
+      expect(leaveRefusalReason(coded('unavailable'))).toBe('the server could not be reached');
+      expect(leaveRefusalReason(coded('internal'))).toBe('something went wrong');
+      expect(leaveRefusalReason(new Error('raw details'))).toBe('something went wrong');
+      expect(leaveRefusalReason(undefined)).toBe('something went wrong');
+    });
+  });
+
+  describe('pending writes', () => {
+    it('holds the pending save while the Leave writes, then sends it without the project', async () => {
+      seedShared('p1', 'Shared');
+      seedProject('p2', 'Mine');
+      const loaded = (await service.loadAppData())!;
+      await service.saveAppData(renamed(renamed(loaded, 'p1', 'Shared 2'), 'p2', 'Mine 2'));
+      const gate = hold();
+      fake.state.commitHook = gate.hook;
+      const leave = settled(service.leaveProject('p1'));
+      await vi.advanceTimersByTimeAsync(5_000); // far past the debounce and any retry
+
+      expect(fake.state.writes).toEqual([]);
+      expect(leave.done).toBe(false);
+      gate.release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(leave).toEqual({ done: true, error: null });
+      await flushSave();
+
+      expect((projectWrites('p1') as LeaveWrite[]).map((w) => w.fields)).toEqual([{ 'members.u1': { deleteField: true } }]);
+      expect(projectWrites('p2').map((w) => w.data?.name)).toEqual(['Mine 2']);
+      expect(deletes()).toEqual([]);
+    });
+
+    it('waits for a save already in flight before it writes', async () => {
+      seedShared('p1', 'Shared');
+      seedProject('p2', 'Mine');
+      const loaded = (await service.loadAppData())!;
+      await service.saveAppData(renamed(loaded, 'p2', 'Mine 2'));
+      const inFlight = hold();
+      fake.state.commitHook = inFlight.hook;
+      await flushSave(); // the save is in flight, held at its commit
+      const leave = settled(service.leaveProject('p1'));
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(projectWrites('p1')).toEqual([]);
+
+      inFlight.release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(leave).toEqual({ done: true, error: null });
+      const order = fake.state.writes.map((w) => w.path).filter((p) => p === 'ganttapp_projects/p1' || p === 'ganttapp_projects/p2');
+      expect(order).toEqual(['ganttapp_projects/p2', 'ganttapp_projects/p1']);
+    });
+
+    it('a refused Leave changes nothing: the project stays, and the held save goes as it was', async () => {
+      seedShared('p1', 'Shared');
+      const loaded = (await service.loadAppData())!;
+      await service.saveAppData(renamed(loaded, 'p1', 'Shared 2'));
+      fake.state.failCommits = (ops) =>
+        (ops.some((o) => (o as LeaveWrite).fields?.['members.u1'] !== undefined) ? coded('permission-denied') : null);
+
+      const error = await service.leaveProject('p1').catch((e: unknown) => e);
+      expect((error as { code?: string }).code).toBe('permission-denied');
+      expect(revoked).toEqual([]);
+      expect(reported()).toEqual([]);
+
+      fake.state.failCommits = null;
+      await flushSave();
+      expect(projectWrites('p1').map((w) => w.data?.name)).toEqual(['Shared 2']);
+      expect(fake.state.docs.get('ganttapp_projects/p1')).toMatchObject({ members: { u2: 'owner', u1: 'editor' } });
+    });
+  });
+
+  describe('after the Leave', () => {
+    it('the project leaves the service and the screen (one revoke event), with no cloud delete', async () => {
+      seedShared('p1', 'Shared');
+      seedProject('p2', 'Mine');
+      await service.loadAppData();
+      await service.leaveProject('p1');
+      await flushSave();
+      expect(revoked).toEqual(['p1']);
+      expect(deletes()).toEqual([]);
+      expect(reported()).toEqual([]);
+    });
+
+    it('a save of data the screen still holds writes nothing for the project, and deletes nothing', async () => {
+      seedShared('p1', 'Shared');
+      seedProject('p2', 'Mine');
+      const loaded = (await service.loadAppData())!;
+      await service.leaveProject('p1');
+
+      // Before React applies the revoke event, the screen's data still holds p1.
+      await service.saveAppData(renamed(renamed(loaded, 'p1', 'Shared 2'), 'p2', 'Mine 2'));
+      await flushSave();
+      expect((projectWrites('p1') as LeaveWrite[]).map((w) => w.fields)).toEqual([{ 'members.u1': { deleteField: true } }]);
+      expect(projectWrites('p2').map((w) => w.data?.name)).toEqual(['Mine 2']);
+      expect(deletes()).toEqual([]);
+    });
+
+    it('a later load that holds the project again (the owner added this user back) saves it again', async () => {
+      seedShared('p1', 'Shared');
+      await service.loadAppData();
+      await service.leaveProject('p1');
+      fake.state.docs.set('ganttapp_projects/p1', { ...fake.state.docs.get('ganttapp_projects/p1'), members: { u2: 'owner', u1: 'editor' } });
+      const reloaded = (await service.loadAppData())!;
+      await service.saveAppData(renamed(reloaded, 'p1', 'Shared 2'));
+      await flushSave();
+      expect(projectWrites('p1').filter((w) => w.data?.name === 'Shared 2')).toHaveLength(1);
+    });
+  });
+
+  describe("the listener's denial, in either order with the Leave's write", () => {
+    it('before the write resolves: torn down without a report, the project evicted once', async () => {
+      seedShared('p1', 'Shared');
+      await service.loadAppData();
+      service.subscribeToProject('p1', vi.fn());
+      const gate = hold();
+      fake.state.commitHook = gate.hook;
+      const leave = settled(service.leaveProject('p1'));
+      await vi.advanceTimersByTimeAsync(0); // the transaction is at its commit
+
+      listenerOn('p1').error(coded('permission-denied'));
+      expect(listenerOn('p1').unsub).toHaveBeenCalledTimes(1);
+      expect(reported()).toEqual([]);
+      expect(revoked).toEqual(['p1']);
+
+      gate.release();
+      await vi.advanceTimersByTimeAsync(0);
+      await flushSave();
+      expect(leave).toEqual({ done: true, error: null });
+      expect(revoked).toEqual(['p1']);
+      expect(reported()).toEqual([]);
+      expect(deletes()).toEqual([]);
+    });
+
+    it('after the write resolves: torn down without a report, nothing evicted twice', async () => {
+      seedShared('p1', 'Shared');
+      await service.loadAppData();
+      service.subscribeToProject('p1', vi.fn());
+      await service.leaveProject('p1');
+
+      listenerOn('p1').error(coded('permission-denied'));
+      await flushSave();
+      expect(listenerOn('p1').unsub).toHaveBeenCalledTimes(1);
+      expect(reported()).toEqual([]);
+      expect(revoked).toEqual(['p1']);
+      expect(deletes()).toEqual([]);
+    });
+  });
+
+  it('after a revoke too, a save of data the screen still holds writes nothing for the project', async () => {
+    seedShared('p1', 'Shared');
+    seedProject('p2', 'Mine');
+    const loaded = (await service.loadAppData())!;
+    service.subscribeToProject('p1', vi.fn());
+    fake.state.docs.set('ganttapp_projects/p1', { ...fake.state.docs.get('ganttapp_projects/p1'), members: { u2: 'owner' } });
+    listenerOn('p1').error(coded('permission-denied'));
+
+    await service.saveAppData(renamed(renamed(loaded, 'p1', 'Shared 2'), 'p2', 'Mine 2'));
+    await flushSave();
+    expect(projectWrites('p1')).toEqual([]);
+    expect(projectWrites('p2').map((w) => w.data?.name)).toEqual(['Mine 2']);
+  });
+});

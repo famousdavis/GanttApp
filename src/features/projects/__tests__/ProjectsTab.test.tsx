@@ -1414,7 +1414,10 @@ describe('ProjectsTab in cloud mode, with its contexts stood in', () => {
   }
 
   /** Renders the tab signed in as the owner of every project, in cloud mode. */
-  function renderCloudTab(projects: Project[], storage = cloudStorage()) {
+  function renderCloudTab<S extends object = ReturnType<typeof cloudStorage>>(
+    projects: Project[],
+    storage: S = cloudStorage() as unknown as S,
+  ) {
     const updateData = vi.fn();
     const showProjects = (list: Project[]) => {
       ctxOverride.appData = {
@@ -1448,7 +1451,7 @@ describe('ProjectsTab in cloud mode, with its contexts stood in', () => {
       showProjects(list);
       view.rerender(tab());
     };
-    return { storage, updateData, projectsBecome };
+    return { storage, updateData, projectsBecome, setSelectedProjectId: props.setSelectedProjectId };
   }
 
   it('a viewer or an editor sees Archive and Colour, and each saves to their own settings', () => {
@@ -1463,6 +1466,85 @@ describe('ProjectsTab in cloud mode, with its contexts stood in', () => {
 
     fireEvent.click(within(tile).getByRole('button', { name: 'Archive project' }));
     expect(updateData).toHaveBeenLastCalledWith(expect.objectContaining({ projectPrefs: { p1: { archived: true } } }));
+  });
+
+  // v0.38.3 (A-01): Leave project, on a project shared with this user.
+  describe('Leave project (v0.38.3)', () => {
+    const SHARED: Project = { id: 'p1', name: 'Alpha', owner: 'someone-else' };
+    const withLeave = (leave: (projectId: string) => Promise<void>, mode: 'cloud' | 'local' = 'cloud') =>
+      ({ ...cloudStorage(), mode, leaveProject: vi.fn(leave) });
+    const leaveButton = (name: string) => within(tileOf(name)).queryByRole('button', { name: 'Leave project' });
+    const confirmLeave = () => {
+      const dialog = screen.getByRole('dialog', { name: 'Leave this project?' });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Leave project' }));
+    };
+
+    it("is offered on a project whose owner field is someone else's (an editor's or a viewer's), in Delete's place", () => {
+      renderCloudTab([SHARED], withLeave(async () => {}));
+      const labels = within(tileOf('Alpha')).getAllByRole('button').map(b => b.getAttribute('aria-label'));
+      expect(labels.slice(0, 3)).toEqual(['Open releases for Alpha', 'Leave project', 'Export project']);
+      expect(labels).not.toContain('Delete project');
+    });
+
+    it('is not offered to the owner (by the owner field)', () => {
+      renderCloudTab([ALPHA], withLeave(async () => {}));
+      expect(leaveButton('Alpha')).toBeNull();
+    });
+
+    it('is not offered in local mode', () => {
+      renderCloudTab([SHARED], withLeave(async () => {}, 'local'));
+      expect(leaveButton('Alpha')).toBeNull();
+    });
+
+    it('asks first, in these words, and Cancel leaves nothing', () => {
+      const storage = withLeave(async () => {});
+      renderCloudTab([SHARED], storage);
+      fireEvent.click(leaveButton('Alpha')!);
+      const dialog = screen.getByRole('dialog', { name: 'Leave this project?' });
+      expect(dialog.textContent).toContain(
+        'You will no longer see “Alpha” or be able to open it. Its owner can add you back at any time, without asking you.',
+      );
+      expect(within(dialog).getAllByRole('button').map(b => b.textContent)).toEqual(['Cancel', 'Leave project']);
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('dialog', { name: 'Leave this project?' })).toBeNull();
+      expect(storage.leaveProject).not.toHaveBeenCalled();
+    });
+
+    it('leaves through the storage service, with no cloud delete, and leaves the view', async () => {
+      const storage = withLeave(async () => {});
+      const { updateData, setSelectedProjectId } = renderCloudTab([SHARED, BETA], storage);
+      fireEvent.click(leaveButton('Alpha')!);
+      confirmLeave();
+
+      await screen.findByText('You left “Alpha”.');
+      expect(storage.leaveProject).toHaveBeenCalledTimes(1);
+      expect(storage.leaveProject).toHaveBeenCalledWith('p1');
+      expect(storage.deleteSnapshotsForProject).not.toHaveBeenCalled();
+      expect(updateData).not.toHaveBeenCalled();
+      expect(screen.getByText('You left “Alpha”.').closest('[role="status"]')).toBeTruthy();
+      // Alpha was selected: the selection falls back to the first project shown.
+      expect(setSelectedProjectId).toHaveBeenCalledWith('');
+      expect(screen.queryByRole('dialog', { name: 'Leave this project?' })).toBeNull();
+    });
+
+    it('a refusal is shown, with its reason, and changes nothing', async () => {
+      const storage = withLeave(async () => {
+        throw Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' });
+      });
+      const { updateData, setSelectedProjectId } = renderCloudTab([SHARED], storage);
+      fireEvent.click(leaveButton('Alpha')!);
+      confirmLeave();
+
+      const text = 'You couldn’t leave “Alpha”: the server refused it. Nothing was changed.';
+      await screen.findByText(text);
+      expect(screen.getByText(text).closest('[role="alert"]')).toBeTruthy();
+      expect(document.body.textContent).not.toContain('Missing or insufficient permissions');
+      expect(updateData).not.toHaveBeenCalled();
+      expect(storage.deleteSnapshotsForProject).not.toHaveBeenCalled();
+      expect(setSelectedProjectId).not.toHaveBeenCalled();
+      expect(leaveButton('Alpha')).toBeTruthy();
+      expect(screen.queryByRole('dialog', { name: 'Leave this project?' })).toBeNull();
+    });
   });
 
   it('on an owned project in cloud mode the icons read Share, Export, Edit, Clone, Archive, Colour', () => {

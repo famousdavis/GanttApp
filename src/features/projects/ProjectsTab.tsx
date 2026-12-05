@@ -32,6 +32,7 @@ import { ConfirmDialog } from '../../shared/components/ConfirmDialog';
 import { TabType, Snapshot, Project } from '../../shared/types';
 import type { ThemeColors } from '../../shared/utils/theme';
 import type { CloudGanttStorageService } from '../../shared/storage';
+import { leaveRefusalReason } from '../../shared/storage/firestore-sharing';
 
 interface ProjectsTabProps {
   selectedProjectId: string;
@@ -55,7 +56,7 @@ type DialogState = { mode: 'new'; fromWelcome?: boolean } | { mode: 'edit'; proj
 /** Where focus goes once the tiles have re-rendered. */
 type PendingFocus =
   | { kind: 'open'; projectId: string }
-  | { kind: 'icon'; projectId: string; label: 'Delete project' | 'Archive project' | 'Unarchive project' }
+  | { kind: 'icon'; projectId: string; label: 'Delete project' | 'Leave project' | 'Archive project' | 'Unarchive project' }
   | { kind: 'move'; projectId: string; direction: 'earlier' | 'later' }
   | { kind: 'new' };
 
@@ -159,11 +160,20 @@ export function ProjectsTab({
   const [dialog, setDialog] = useState<DialogState>(null);
   const [shareProjectId, setShareProjectId] = useState<string | null>(null);
   const [deleteConfirmProjectId, setDeleteConfirmProjectId] = useState<string | null>(null);
+  // v0.38.3 (A-01): Leave project — the confirm, the write in progress, and what came of it.
+  const [leaveConfirmProjectId, setLeaveConfirmProjectId] = useState<string | null>(null);
+  const [leaveInProgress, setLeaveInProgress] = useState(false);
+  const [leaveBanner, setLeaveBanner] = useState<{ kind: 'error' | 'success'; text: string } | null>(null);
   const [status, setStatus] = useState('');
   const [showArchived, setShowArchived] = useState(false);
   const [colorPopoverFor, setColorPopoverFor] = useState<string | null>(null);
   const isCloudMode = storage.mode === 'cloud';
   const isOwner = (project: Project) => Boolean(user && project.owner === user.uid);
+  // v0.38.3 (A-01): Leave is offered on a cloud project whose `owner` field is
+  // not this user. By the owner FIELD, never a role: a member given the role
+  // 'owner' who is not the owner may still leave. A project in the cloud list
+  // is one this user is a member of (the list query asks for exactly that).
+  const canLeave = (project: Project) => Boolean(isCloudMode && user && project.owner !== user.uid);
   const {
     projectName,
     setProjectName,
@@ -190,7 +200,7 @@ export function ProjectsTab({
   const shown = shownProjects(data.projects, prefs, showArchived);
 
   // A dialog takes over, or the tile has gone: the popover must not come back with it.
-  const dialogOpen = Boolean(dialog || shareProjectId || deleteConfirmProjectId);
+  const dialogOpen = Boolean(dialog || shareProjectId || deleteConfirmProjectId || leaveConfirmProjectId);
   if (colorPopoverFor && (dialogOpen || !shown.some(p => p.id === colorPopoverFor))) {
     setColorPopoverFor(null);
   }
@@ -336,6 +346,34 @@ export function ProjectsTab({
     setDeleteConfirmProjectId(null);
   };
 
+  // v0.38.3 (A-01), after Scheduler's handleLeave: the write, then the project
+  // leaves this browser without the cloud delete (the rules refuse a member's
+  // delete), and its view. The storage service holds every save while it
+  // writes, and evicts the project through ganttapp:project-revoked, as when
+  // the owner removes a member. A refusal is always shown, never swallowed:
+  // it is also what would show a rollback of the landing page's Leave rule.
+  const confirmLeave = async (project: Project) => {
+    setLeaveInProgress(true);
+    setLeaveBanner(null);
+    try {
+      await (storage as CloudGanttStorageService).leaveProject(project.id);
+    } catch (error) {
+      pendingFocusRef.current = { kind: 'icon', projectId: project.id, label: 'Leave project' };
+      setLeaveBanner({
+        kind: 'error',
+        text: `You couldn’t leave “${project.name}”: ${leaveRefusalReason(error)}. Nothing was changed.`,
+      });
+      return;
+    } finally {
+      setLeaveInProgress(false);
+      setLeaveConfirmProjectId(null);
+    }
+    pendingFocusRef.current = focusAfterTileLeaves(shown, project.id);
+    // The selection falls back to the first project shown (pages/index.tsx).
+    if (selectedProjectId === project.id) setSelectedProjectId('');
+    setLeaveBanner({ kind: 'success', text: `You left “${project.name}”.` });
+  };
+
   // The toolbar's Load Sample and the Welcome panel's Load Sample Project both call this (contract §7 "Load Sample").
   const loadSample = () => {
     const sample = addSampleProject();
@@ -346,6 +384,9 @@ export function ProjectsTab({
 
   const deleteTarget = deleteConfirmProjectId
     ? data.projects.find(p => p.id === deleteConfirmProjectId)
+    : undefined;
+  const leaveTarget = leaveConfirmProjectId && isCloudMode
+    ? data.projects.find(p => p.id === leaveConfirmProjectId)
     : undefined;
   const shareTarget = shareProjectId && isCloudMode
     ? data.projects.find(p => p.id === shareProjectId)
@@ -419,6 +460,16 @@ export function ProjectsTab({
         />
       )}
 
+      {leaveBanner && (
+        <ImportResultBanner
+          kind={leaveBanner.kind}
+          text={leaveBanner.text}
+          dark={resolvedTheme === 'dark'}
+          colors={tabColors}
+          onDismiss={() => setLeaveBanner(null)}
+        />
+      )}
+
       <p className="pt-sr-only" aria-live="polite" aria-atomic="true">{status}</p>
 
       {data.projects.length === 0 && (
@@ -444,6 +495,8 @@ export function ProjectsTab({
               // In cloud mode only the owner may delete or share a project.
               canDelete={!isCloudMode || isOwner(project)}
               canShare={isCloudMode && isOwner(project)}
+              canLeave={canLeave(project)}
+              onLeave={() => setLeaveConfirmProjectId(project.id)}
               dragging={draggedProjectId === project.id}
               onOpen={() => openProject(project)}
               onDelete={() => setDeleteConfirmProjectId(project.id)}
@@ -513,6 +566,30 @@ export function ProjectsTab({
               label: 'Delete',
               variant: 'danger',
               onClick: () => confirmDelete(deleteTarget.id),
+            },
+          ]}
+        />
+      )}
+
+      {/* v0.38.3 (A-01) — Leave project confirmation modal */}
+      {leaveTarget && (
+        <ConfirmDialog
+          modal
+          title="Leave this project?"
+          message={`You will no longer see “${leaveTarget.name}” or be able to open it. Its owner can add you back at any time, without asking you.`}
+          colors={tabColors}
+          buttons={[
+            {
+              label: 'Cancel',
+              variant: 'secondary',
+              disabled: leaveInProgress,
+              onClick: () => setLeaveConfirmProjectId(null),
+            },
+            {
+              label: 'Leave project',
+              variant: 'danger',
+              disabled: leaveInProgress,
+              onClick: () => { void confirmLeave(leaveTarget); },
             },
           ]}
         />

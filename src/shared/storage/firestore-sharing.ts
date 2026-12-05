@@ -77,6 +77,61 @@ export async function removeCollaborator(
   });
 }
 
+/** Why this app refused a Leave before writing anything (v0.38.3). */
+export type LeaveRefusal = 'not-member' | 'owner';
+
+/** A Leave this app refused on the document it read, before any write. */
+export class LeaveNotAllowedError extends Error {
+  constructor(readonly refusal: LeaveRefusal) {
+    super(refusal === 'owner' ? 'The owner cannot leave a project.' : 'Not a member of this project.');
+    this.name = 'LeaveNotAllowedError';
+  }
+}
+
+/**
+ * v0.38.3 (A-01): the signed-in member leaves a project someone shared with
+ * them, by removing their own `members` key and nothing else.
+ *
+ * In a transaction, so the check reads the document fresh and an offline
+ * attempt fails at once instead of waiting for the server. It refuses, without
+ * writing, a caller who is the `owner` field (by the field, not the role: a
+ * member given the role 'owner' who is not the owner may still leave) or who
+ * is not a key of `members`.
+ *
+ * ⚠️ The write is exactly `{ ['members.' + uid]: deleteField() }`. The
+ * landing page's Leave rule (spert-landing-page `firestore.rules`, the second
+ * `allow update` on `ganttapp_projects`) allows a change to `members` only, so
+ * an `updatedAt` or `_changeLog` here (as `removeCollaborator` writes) would be
+ * refused. The owner's `_changeLog` therefore records no leave.
+ */
+export async function leaveProject(db: Firestore, uid: string, projectId: string): Promise<void> {
+  const projectRef = doc(db, `ganttapp_projects/${projectId}`);
+  await runTransaction(db, async (tx) => {
+    const projectSnap = await tx.get(projectRef);
+    if (!projectSnap.exists()) throw new LeaveNotAllowedError('not-member');
+    const meta = projectSnap.data() as FirestoreProjectMeta;
+    if (meta.owner === uid) throw new LeaveNotAllowedError('owner');
+    if (!meta.members || !Object.prototype.hasOwnProperty.call(meta.members, uid)) {
+      throw new LeaveNotAllowedError('not-member');
+    }
+    tx.update(projectRef, { [`members.${uid}`]: deleteField() });
+  });
+}
+
+/**
+ * The ‹reason› of "You couldn’t leave “‹name›”: ‹reason›. Nothing was
+ * changed." One table for every SPERT app's Leave (A-01). Never the SDK's text.
+ */
+export function leaveRefusalReason(error: unknown): string {
+  if (error instanceof LeaveNotAllowedError) {
+    return error.refusal === 'owner' ? 'you are its owner' : 'you are no longer a member of it';
+  }
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === 'permission-denied') return 'the server refused it';
+  if (code === 'unavailable') return 'the server could not be reached';
+  return 'something went wrong';
+}
+
 /** Get all members of a project with their roles and emails. */
 export async function getProjectMembers(
   db: Firestore,

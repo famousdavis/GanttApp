@@ -1,5 +1,12 @@
 # Change Log
 
+## Version 0.39.0 (2026-12-05)
+
+### Added
+
+- **Counts page visits with Vercel Web Analytics, as the SPERT® Suite Privacy Policy 1.5 §2.8 describes.** Page addresses are sent without their query string or project identifiers; no cookies. An invitation link's token, which is in the query string, is never sent.
+- **An address GanttApp has no page for is counted without its content.** Each part of the path becomes "[id]", and the page is named as the 404 page, so nothing typed after the domain name reaches Vercel.
+
 ## Version 0.38.3 (2026-12-05)
 
 ### Added

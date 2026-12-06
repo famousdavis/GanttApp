@@ -15,6 +15,7 @@ import { StorageProvider } from '../src/context/StorageContext';
 import { ThemeProvider } from '../src/context/ThemeContext';
 import { AppDataProvider } from '../src/context/AppDataContext';
 import { CrashScreen } from '../src/shared/components/CrashScreen';
+import { SiteAnalytics } from '../src/shared/components/SiteAnalytics';
 
 /**
  * Document head lives here, deliberately OUTSIDE the provider tree.
@@ -50,6 +51,9 @@ export default function App({ Component, pageProps }: AppProps) {
           </StorageProvider>
         </AuthProvider>
       </CrashScreen>
+      {/* Vercel Web Analytics (v0.39.0), outside the providers so it counts every page, the 404 and crash screen too.
+          It sends addresses without their query string or any identifier: see SiteAnalytics.tsx. */}
+      <SiteAnalytics />
     </>
   );
 }

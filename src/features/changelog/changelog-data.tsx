@@ -15,6 +15,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '0.39.0',
+    date: 'December 5, 2026',
+    items: [
+      <><strong>Added</strong> &mdash; Counts page visits with Vercel Web Analytics, as the SPERT&reg; Suite Privacy Policy 1.5 &sect;2.8 describes. Page addresses are sent without their query string or project identifiers; no cookies. An invitation link&apos;s token, which is in the query string, is never sent.</>,
+      <><strong>Added</strong> &mdash; An address GanttApp has no page for is counted without its content: each part of the path becomes &ldquo;[id]&rdquo;, and the page is named as the 404 page.</>,
+    ],
+  },
+  {
     version: '0.38.3',
     date: 'December 5, 2026',
     items: [

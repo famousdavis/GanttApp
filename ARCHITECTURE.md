@@ -532,7 +532,7 @@ When `readOnly=true`:
 Save: Current view → window.prompt() → structuredClone(releases) → addSnapshot() → storage
 View: Click chip → setActiveSnapshotId → effective props swap → chart re-renders
 Delete: Click trash → ConfirmDialog (v13.1, replaced window.confirm) → deleteSnapshot() → reset to Current
-Cascade: Delete project → deleteSnapshotsForProject() → all project snapshots removed
+Cascade: Delete project → deleteSnapshotsForProject() → all project snapshots removed → then the project (v0.39.1: snapshots first; a failure keeps the project)
 Export: loadSnapshots() → included in JSON alongside AppData
 Import: parseImportedData() → validateSnapshot() each → saveSnapshots()
 ```

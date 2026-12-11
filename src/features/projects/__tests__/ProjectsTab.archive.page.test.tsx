@@ -652,7 +652,9 @@ describe('archive and tile colour on the page', () => {
       await renderPage();
       fireEvent.click(tileButton(target, 'Delete project'));
       fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-      await screen.findByText('Show archived (1)');
+      // v0.39.1: the tile leaves once its snapshots are removed, after the click.
+      await waitFor(() => expect(screen.queryByRole('button', { name: new RegExp(`releases for ${target}$`) })).toBeNull());
+      expect(screen.getByText('Show archived (1)')).toBeTruthy();
       expect(openButton(focus)).toHaveFocus();
     });
 

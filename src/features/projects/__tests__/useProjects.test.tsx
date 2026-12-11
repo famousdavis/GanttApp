@@ -486,6 +486,60 @@ describe('useProjects', () => {
       expect(setSelectedProjectId).toHaveBeenCalledWith('p2');
     });
 
+    // v0.39.1: in the cloud, the save that deletes the project's document
+    // could land before the snapshot deletes, and the rules then refused them.
+    describe('removes the snapshots before the project', () => {
+      function renderWithStorage() {
+        return renderHook(() => {
+          const projects = useProjects();
+          const { data, updateData } = useAppData();
+          const { storage } = useStorage();
+          return { ...projects, data, updateData, storage };
+        }, { wrapper });
+      }
+
+      it('keeps the project, on screen and stored, until its snapshots are removed', async () => {
+        seedData({ projects: [makeProject({ id: 'p1' }), makeProject({ id: 'p2', name: 'Second' })], releases: [] });
+        const { result } = renderWithStorage();
+        await waitFor(() => expect(result.current.data.projects.length).toBe(2));
+        let finish: () => void = () => {};
+        vi.spyOn(result.current.storage, 'deleteSnapshotsForProject')
+          .mockReturnValue(new Promise(resolve => { finish = () => resolve([]); }));
+
+        let done: Promise<boolean> = Promise.resolve(false);
+        act(() => { done = result.current.deleteProject('p1', 'p2', vi.fn()); });
+
+        expect(result.current.data.projects.map(p => p.id)).toEqual(['p1', 'p2']);
+        expect(JSON.parse(localStorage.getItem('ganttAppData')!).projects).toHaveLength(2);
+
+        await act(async () => { finish(); await done; });
+
+        expect(result.current.data.projects.map(p => p.id)).toEqual(['p2']);
+        expect(JSON.parse(localStorage.getItem('ganttAppData')!).projects).toHaveLength(1);
+      });
+
+      it('keeps a change made while the snapshots were being removed', async () => {
+        seedData({ projects: [makeProject({ id: 'p1' }), makeProject({ id: 'p2', name: 'Second' })], releases: [] });
+        const { result } = renderWithStorage();
+        await waitFor(() => expect(result.current.data.projects.length).toBe(2));
+        let finish: () => void = () => {};
+        vi.spyOn(result.current.storage, 'deleteSnapshotsForProject')
+          .mockReturnValue(new Promise(resolve => { finish = () => resolve([]); }));
+
+        let done: Promise<boolean> = Promise.resolve(false);
+        act(() => { done = result.current.deleteProject('p1', 'p2', vi.fn()); });
+        // Arrives during the await, as a collaborator's change would.
+        act(() => {
+          const d = result.current.data;
+          result.current.updateData({ ...d, projects: d.projects.map(p => p.id === 'p2' ? { ...p, name: 'Renamed' } : p) });
+        });
+        await act(async () => { finish(); await done; });
+
+        expect(result.current.data.projects).toEqual([expect.objectContaining({ id: 'p2', name: 'Renamed' })]);
+        expect(JSON.parse(localStorage.getItem('ganttAppData')!).projects[0].name).toBe('Renamed');
+      });
+    });
+
     it('sets selectedProjectId to empty string when deleting last project', async () => {
       seedData({
         projects: [makeProject({ id: 'p1' })],

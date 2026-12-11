@@ -15,6 +15,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '0.39.1',
+    date: 'December 11, 2026',
+    items: [
+      <><strong>Fixed</strong> &mdash; Deleting a project while signed in to Cloud Storage no longer reports &ldquo;Project deleted, but its saved snapshots could not be removed. Permission denied.&rdquo; The project&apos;s saved snapshots are now removed first, and the project after them. Before, the project could reach the cloud first, and the security rules, which check a snapshot delete against its project, then refused it; sometimes the snapshots were left behind with no message. Snapshots left behind like this cannot be opened by anyone and do not count toward the 100-snapshot limit.</>,
+      <><strong>Changed</strong> &mdash; If a project&apos;s snapshots cannot be removed, the project is not deleted: it stays as it was, and the message says so and why. Before, the project was deleted anyway.</>,
+      <><strong>Changed</strong> &mdash; After you confirm a delete, the project&apos;s tile stays on screen until its snapshots are removed (in Cloud Storage, a round trip to the server), and keyboard focus stays on its Delete button until it goes.</>,
+      <><strong>Note</strong> &mdash; A change that arrives during that wait, such as a collaborator&apos;s edit, is kept. Snapshots left behind by earlier deletes stay in the cloud. Tested in 3,108 automated tests in 154 files, all passing (3,103 before); 6 of the 7 new or rewritten tests fail against version 0.39.0, and the seventh was proved by breaking the step it checks on its own. The cloud failure itself was not reproduced: it was worked out from the code and the security rules.</>,
+    ],
+  },
+  {
     version: '0.39.0',
     date: 'December 5, 2026',
     items: [

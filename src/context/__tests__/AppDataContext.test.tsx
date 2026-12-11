@@ -172,6 +172,23 @@ describe('AppDataContext', () => {
       expect(stored.projects[0].name).toBe('Test Project');
     });
 
+    // v0.39.1: deleteProject applies its change after an await, through a function.
+    it('gives a function the latest data, even an update not rendered yet', () => {
+      const { result } = renderHook(() => useAppData(), { wrapper });
+      const first: AppData = { projects: [{ id: '1', name: 'One' }], releases: [] };
+
+      act(() => {
+        const { updateData } = result.current;
+        updateData(first);
+        // Same tick: the hook has not re-rendered, so result.current.data is the old data.
+        updateData(latest => ({ ...latest, projects: [...latest.projects, { id: '2', name: 'Two' }] }));
+      });
+
+      expect(result.current.data.projects.map(p => p.id)).toEqual(['1', '2']);
+      const stored = JSON.parse(localStorage.getItem('ganttAppData')!);
+      expect(stored.projects.map((p: { id: string }) => p.id)).toEqual(['1', '2']);
+    });
+
     it('updates chart colors', () => {
       const { result } = renderHook(() => useAppData(), { wrapper });
 

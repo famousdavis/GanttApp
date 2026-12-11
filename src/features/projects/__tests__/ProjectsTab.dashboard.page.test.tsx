@@ -12,6 +12,7 @@ import Home from '../../../../pages/index';
 import { FullWrapper } from '../../../test/FullWrapper';
 import type { AppData } from '../../../shared/types/app';
 import type { Project, Release } from '../../../shared/types';
+import { LocalGanttStorageService } from '../../../shared/storage/local-gantt-storage-service';
 
 configure({ asyncUtilTimeout: 5000 });
 vi.setConfig({ testTimeout: 20000 });
@@ -265,6 +266,30 @@ describe('the Projects tab on the page', () => {
       await renderPage();
       await deleteTile('A');
       await waitFor(() => expect(screen.getByRole('button', { name: 'New Project' })).toHaveFocus());
+    });
+
+    // v0.39.1: the snapshots go first, so the tile stays until they are gone,
+    // and for good when they cannot be removed.
+    it('stays on the tile’s Delete while its snapshots are removed, and when that fails', async () => {
+      let fail: (e: unknown) => void = () => {};
+      const pending = new Promise<never>((_resolve, reject) => { fail = reject; });
+      vi.spyOn(LocalGanttStorageService.prototype, 'deleteSnapshotsForProject').mockReturnValue(pending);
+      seed({ projects: projects('A', 'B') });
+      await renderPage();
+      tileButton('A', 'Delete project').focus();
+      fireEvent.click(tileButton('A', 'Delete project'));
+      fireEvent.click(within(await screen.findByRole('dialog', { name: 'Delete Project' })).getByRole('button', { name: 'Delete' }));
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(storedNames()).toEqual(['A', 'B']);
+      expect(tileButton('A', 'Delete project')).toHaveFocus();
+
+      fail(Object.assign(new Error('denied'), { code: 'permission-denied' }));
+      await waitFor(() => expect(window.alert).toHaveBeenCalledWith(
+        'This project was not deleted, because its saved snapshots could not be removed. Permission denied. Please check your account access.'
+      ));
+      expect(storedNames()).toEqual(['A', 'B']);
+      expect(tileButton('A', 'Delete project')).toHaveFocus();
     });
 
     it('Escape on the confirmation closes it, deletes nothing and returns focus to Delete', async () => {

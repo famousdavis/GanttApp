@@ -16,7 +16,12 @@ import { INVITATIONS_ENABLED } from '../lib/feature-flags';
 interface AppDataContextType {
   data: AppData;
   setData: (data: AppData) => void;
-  updateData: (data: AppData) => void;
+  /**
+   * Given a function, calls it at once with the latest data and applies what it
+   * returns: for a change made after an await, when the caller's own copy may be
+   * out of date. The function must not have side effects.
+   */
+  updateData: (data: AppData | ((latest: AppData) => AppData)) => void;
   loading: boolean;
 
   // Chart settings
@@ -480,8 +485,13 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   }, [storage, projectIds, loading]);
 
   // Update data and save to storage. The screen changes either way; the save
-  // goes only to the storage the data was loaded from.
-  const updateData = (newData: AppData) => {
+  // goes only to the storage the data was loaded from. A function is given the
+  // latest data (v0.39.1, deleteProject: it awaits its snapshot deletes first).
+  // dataRef moves with it, so a second update before the next render builds on
+  // this one rather than on the rendered data.
+  const updateData = (next: AppData | ((latest: AppData) => AppData)) => {
+    const newData = typeof next === 'function' ? next(dataRef.current) : next;
+    dataRef.current = newData;
     setData(newData);
     if (storage === loadedFromRef.current) storage.saveAppData(newData);
   };

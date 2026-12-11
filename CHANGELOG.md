@@ -1,5 +1,22 @@
 # Change Log
 
+## Version 0.39.1 (2026-12-11)
+
+### Fixed
+
+- **Deleting a project while signed in to Cloud Storage no longer reports "Project deleted, but its saved snapshots could not be removed. Permission denied."** The project's saved snapshots are now removed first, and the project after them. Before, the project could reach the cloud first. The security rules check a snapshot delete against its project, so once the project was gone they refused it. When the project got there earlier still, its snapshots could be left behind in the cloud with no message. Snapshots left behind like this cannot be opened or listed by anyone, and they do not count toward the 100-snapshot limit.
+
+### Changed
+
+- **If a project's snapshots cannot be removed, the project is not deleted.** It stays as it was, with its releases and snapshots, and the message reads "This project was not deleted, because its saved snapshots could not be removed." followed by the reason. Before, the project was deleted anyway.
+- **After you confirm a delete, the project's tile stays on screen until its snapshots are removed.** In Cloud Storage that takes a round trip to the server. Keyboard focus stays on the tile's Delete button until the tile goes, then moves to the next tile, as before.
+
+### Note
+
+- A change that arrives while the snapshots are being removed, such as a collaborator's edit, is kept: the delete is applied to the latest data, not to a copy taken before the wait.
+- Snapshots left behind by earlier deletes stay in the cloud; this release does not remove them.
+- Tested in 3,108 automated tests in 154 files, all passing (3,103 before). Of the 7 new or rewritten tests, 6 fail against version 0.39.0. The seventh checks that a change made during the wait is kept; version 0.39.0 never waited, so it passes there, and it was proved by breaking that step on its own. The cloud failure itself was not reproduced: it was worked out from the code and the security rules.
+
 ## Version 0.39.0 (2026-12-05)
 
 ### Added

@@ -7,12 +7,17 @@
 // Companion to useSnapshots.writeFailures.test.tsx. Same induced-failure
 // technique: throw at the real localStorage boundary for the snapshots key.
 //
-// ASYMMETRY WITH SITES 1 AND 2, deliberate and asserted below. In both sites
-// here the in-memory commit (updateData) happens BEFORE the awaited snapshot
-// write, so there is no optimistic update to suppress — the project really is
-// deleted, and the clone really does exist. The correct behaviour is therefore
-// not "roll back" but "name precisely what did not happen", which is what the
-// second test of each pair pins.
+// Site 4 (delete) since v0.39.1: the snapshots are removed BEFORE the project
+// leaves the data, so a failure leaves the project as it was, and the alert
+// says it was not deleted. (Until then the project left first, and in the
+// cloud its save could land before the snapshot deletes, which the rules then
+// refused.)
+//
+// Site 5 (clone) is ASYMMETRIC WITH SITES 1 AND 2, deliberately: the in-memory
+// commit (updateData) happens BEFORE the awaited snapshot write, so there is
+// no optimistic update to suppress — the clone really does exist. The correct
+// behaviour is therefore not "roll back" but "name precisely what did not
+// happen", which is what the second test of the pair pins.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
@@ -126,39 +131,64 @@ describe('useProjects — snapshot write failures are surfaced (v0.28.10)', () =
 
   // ── Site 4 — deleteProject cascade ───────────────────────────────────────
   describe('site 4: deleteProject cascade', () => {
-    it('alerts when the cascade snapshot delete is rejected', async () => {
+    it('says the project was not deleted when the snapshot delete is rejected', async () => {
       const { result } = renderProjectsHook();
       await waitFor(() => expect(result.current.data.projects).toHaveLength(2));
 
       snapshotWriteFailure = permissionDenied();
+      let deleted: boolean | undefined;
       await act(async () => {
-        await result.current.deleteProject('p1', 'p1', vi.fn());
+        deleted = await result.current.deleteProject('p1', 'p1', vi.fn());
       });
 
+      expect(deleted).toBe(false);
       expect(alertSpy).toHaveBeenCalledTimes(1);
       expect(alertSpy.mock.calls[0][0]).toBe(
-        'Project deleted, but its saved snapshots could not be removed. ' +
+        'This project was not deleted, because its saved snapshots could not be removed. ' +
         'Permission denied. Please check your account access.'
       );
     });
 
-    it('reports the partial outcome truthfully — the project stays deleted, and selection still resets', async () => {
+    it('leaves the project, its releases, its snapshots and the selection as they were', async () => {
       const setSelectedProjectId = vi.fn();
+      const onRemoved = vi.fn();
       const { result } = renderProjectsHook();
       await waitFor(() => expect(result.current.data.projects).toHaveLength(2));
 
       snapshotWriteFailure = quotaExceeded();
       await act(async () => {
-        await result.current.deleteProject('p1', 'p1', setSelectedProjectId);
+        await result.current.deleteProject('p1', 'p1', setSelectedProjectId, onRemoved);
       });
 
-      // updateData committed BEFORE the await, so the delete is real. The alert
-      // must not imply otherwise, and the post-await selection reset must run.
-      expect(result.current.data.projects.map(p => p.id)).toEqual(['p2']);
-      expect(setSelectedProjectId).toHaveBeenCalledWith('p2');
+      expect(result.current.data.projects.map(p => p.id)).toEqual(['p1', 'p2']);
+      expect(result.current.data.releases.map(r => r.id)).toEqual(['r1']);
+      const stored = JSON.parse(localStorage.getItem('ganttAppData')!);
+      expect(stored.projects.map((p: { id: string }) => p.id)).toEqual(['p1', 'p2']);
+      expect(JSON.parse(localStorage.getItem(SNAPSHOTS_KEY)!).map((s: { id: string }) => s.id)).toEqual(['snap1']);
+      expect(setSelectedProjectId).not.toHaveBeenCalled();
+      expect(onRemoved).not.toHaveBeenCalled();
       expect(alertSpy.mock.calls[0][0]).toBe(
-        `Project deleted, but its saved snapshots could not be removed. ${QUOTA_TEXT}`
+        `This project was not deleted, because its saved snapshots could not be removed. ${QUOTA_TEXT}`
       );
+    });
+
+    it('removes the snapshots, then the project, and says nothing', async () => {
+      const setSelectedProjectId = vi.fn();
+      const onRemoved = vi.fn();
+      const { result } = renderProjectsHook();
+      await waitFor(() => expect(result.current.data.projects).toHaveLength(2));
+
+      let deleted: boolean | undefined;
+      await act(async () => {
+        deleted = await result.current.deleteProject('p1', 'p1', setSelectedProjectId, onRemoved);
+      });
+
+      expect(deleted).toBe(true);
+      expect(onRemoved).toHaveBeenCalledTimes(1);
+      expect(result.current.data.projects.map(p => p.id)).toEqual(['p2']);
+      expect(JSON.parse(localStorage.getItem(SNAPSHOTS_KEY)!)).toEqual([]);
+      expect(setSelectedProjectId).toHaveBeenCalledWith('p2');
+      expect(alertSpy).not.toHaveBeenCalled();
     });
   });
 

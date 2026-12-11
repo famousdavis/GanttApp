@@ -160,36 +160,55 @@ export function useProjects() {
     return project;
   };
 
-  const deleteProject = async (id: string, selectedProjectId: string, setSelectedProjectId: (id: string) => void) => {
-    // Refused before the screen changes when nothing can be saved (a cloud
+  /**
+   * Its snapshots are removed first, then the project. Resolves true once the
+   * project is gone, false when it was kept; `onRemoved` runs just before the
+   * project leaves the data, in the same tick.
+   *
+   * v0.39.1: the order was the other way round. In the cloud, the save that
+   * deletes the project's document (200 ms after the change) could land before
+   * the snapshot deletes, which first read every member project's snapshots;
+   * the rules check a snapshot delete by reading that document, so they
+   * refused it ("Project deleted, but its saved snapshots could not be
+   * removed. Permission denied."), and when the save landed even earlier the
+   * snapshots were left behind with no message. Now a failed snapshot delete
+   * leaves the project as it was, and the alert says so.
+   */
+  const deleteProject = async (
+    id: string,
+    selectedProjectId: string,
+    setSelectedProjectId: (id: string) => void,
+    onRemoved?: () => void,
+  ): Promise<boolean> => {
+    // Refused before anything changes when nothing can be saved (a cloud
     // session whose data never loaded): otherwise the project would vanish
     // here and come back on reload.
     if (!storage.canWrite()) {
       alert(cloudRefusal(NOT_DELETED));
-      return;
+      return false;
     }
-    const newData = {
-      ...data,
-      projects: data.projects.filter(p => p.id !== id),
-      releases: data.releases.filter(r => r.projectId !== id)
-    };
-    updateData(withoutProjectPrefs(newData, [id]));
-    // Cascade delete: remove all snapshots for this project.
-    // v0.28.10: updateData above already removed the project from state, so a
-    // failure here is partial. Say what actually survived rather than implying
-    // the delete was undone, and still fall through to the selection reset.
     try {
       await storage.deleteSnapshotsForProject(id);
     } catch (error) {
       console.error('Failed to delete project snapshots:', error);
       alert(isCloudDataNotLoadedError(error)
         ? cloudRefusal(NOT_DELETED)
-        : `Project deleted, but its saved snapshots could not be removed. ${sanitizeFirebaseError(error)}`);
+        : `This project was not deleted, because its saved snapshots could not be removed. ${sanitizeFirebaseError(error)}`);
+      return false;
     }
+    onRemoved?.();
+    // The latest data, not this render's: other changes can arrive during the
+    // await (an edit, or a collaborator's change through the live listener).
+    updateData(latest => withoutProjectPrefs({
+      ...latest,
+      projects: latest.projects.filter(p => p.id !== id),
+      releases: latest.releases.filter(r => r.projectId !== id),
+    }, [id]));
     if (selectedProjectId === id) {
       const remaining = data.projects.filter(p => p.id !== id);
       setSelectedProjectId(remaining.length > 0 ? remaining[0].id : '');
     }
+    return true;
   };
 
   const startEditProject = (project: Project) => {

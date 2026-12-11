@@ -336,13 +336,15 @@ export function ProjectsTab({
   };
 
   const confirmDelete = (projectId: string) => {
-    // A refused delete (nothing can be saved) leaves the project; focus goes back to its Delete.
-    pendingFocusRef.current = storage.canWrite()
-      ? focusAfterTileLeaves(shown, projectId)
-      : { kind: 'icon', projectId, label: 'Delete project' };
+    // The tile stays while its snapshots are removed (v0.39.1), and for good
+    // when the delete is refused or fails: until it leaves, focus goes back to
+    // its Delete. It moves on in the same tick as the project leaves the data.
+    pendingFocusRef.current = { kind: 'icon', projectId, label: 'Delete project' };
+    const afterLeave = focusAfterTileLeaves(shown, projectId);
     // v0.28.10 backstop — see pages/index.tsx.
-    deleteProject(projectId, selectedProjectId, setSelectedProjectId)
-      .catch(err => console.error('Delete project failed:', err));
+    deleteProject(projectId, selectedProjectId, setSelectedProjectId, () => {
+      pendingFocusRef.current = afterLeave;
+    }).catch(err => console.error('Delete project failed:', err));
     setDeleteConfirmProjectId(null);
   };
 

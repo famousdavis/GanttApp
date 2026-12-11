@@ -235,7 +235,10 @@ async function runPhase2(
   const currProjectIdSet = new Set(data.projects.map(p => p.id));
   prev.projects.forEach(({ id }) => {
     // Subcollections (releases, snapshots) are not deleted with the
-    // document: they become orphaned but harmless.
+    // document: they become orphaned but harmless. deleteProject (useProjects)
+    // removes the snapshots itself, before the project leaves the data,
+    // because the rules refuse a snapshot delete once this document is gone
+    // (v0.39.1).
     if (!currProjectIdSet.has(id)) tx.delete(doc(db, `ganttapp_projects/${id}`));
   });
 

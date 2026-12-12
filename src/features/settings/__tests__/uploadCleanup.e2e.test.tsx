@@ -152,6 +152,8 @@ vi.mock('firebase/firestore', async () => {
   return { ...fake.api, runTransaction: transactionOverFake(fake.api, fake.state.docs) };
 });
 
+const authListeners = vi.hoisted(() => new Set<(u: unknown) => void>());
+
 vi.mock('firebase/auth', () => {
   class GoogleAuthProvider { addScope() {} }
   class OAuthProvider { addScope() {} }
@@ -161,9 +163,12 @@ vi.mock('firebase/auth', () => {
   };
   return {
     // Signed in: the callback fires once, just after mount, as Firebase's does.
-    onAuthStateChanged: (_auth: unknown, callback: (u: typeof user) => void) => {
+    // It is kept, so a test can report null later, as Firebase does when
+    // another tab signs out or the session is revoked (authListeners).
+    onAuthStateChanged: (_auth: unknown, callback: (u: typeof user | null) => void) => {
+      authListeners.add(callback as (u: unknown) => void);
       const timer = setTimeout(() => callback(user), 0);
-      return () => clearTimeout(timer);
+      return () => { clearTimeout(timer); authListeners.delete(callback as (u: unknown) => void); };
     },
     signInWithPopup: vi.fn(),
     signOut: vi.fn().mockResolvedValue(undefined),
@@ -205,8 +210,8 @@ const KEEP_WARNING =
   'If you keep them: the next time you open GanttApp in this browser, it opens in local mode and shows these ' +
   'copies, not your cloud data, and changes are saved only in this browser. To return to your cloud data, open ' +
   "Settings and choose Upload to Cloud: that skips these projects again and replaces your cloud settings with this " +
-  "browser's. Cancel there keeps GanttApp in local mode. Signing out now removes the copies from this browser; " +
-  'signing out on a later visit leaves them here for anyone who uses it.';
+  "browser's. Cancel there keeps GanttApp in local mode. Signing out leaves them here for anyone who uses this " +
+  'browser.';
 const KEPT = "Kept this browser's copies. GanttApp will ask about them again next time.";
 const REMOVED = "This browser's copies were removed.";
 // The buttons of today's question after an upload, and of the question that replaces it.
@@ -550,11 +555,10 @@ describe('switching to the cloud with projects in this browser, end to end', () 
     expect(cloudProjectNames()).toEqual(['Cloud Plan', 'Fresh Plan']);
   });
 
-  it('keeping the copies, then signing out in the same visit, removes them from this browser', async () => {
-    // Passes before and after the change: signing out while the cloud is in
-    // use already removes this browser's copies, and the warning says so.
-    // This checks that copies the user chose to keep are no exception. Keep
-    // is pressed where it is offered; before the change it is not.
+  it('keeping the copies, then signing out in the same visit, leaves them in this browser', async () => {
+    // Since v0.39.2 no sign-out removes this browser's projects; the warning
+    // says so. Fails with v0.27.0's cloud sign-out removal restored. Keep is
+    // pressed where it is offered.
     seedCloudPlan();
     storeLocally(MIXED);
     fake.config.readDelayMs = 60;
@@ -566,8 +570,8 @@ describe('switching to the cloud with projects in this browser, end to end', () 
     fireEvent.click(screen.getByRole('button', { name: 'Sign Out' }));
     await wait(300);
 
-    expect(localProjects()).not.toContainEqual(['p1', 'Local Plan']);
-    expect(localSnapshots()).not.toContainEqual(['ls1', 'p1']);
+    expect(localProjects()).toContainEqual(['p1', 'Local Plan']);
+    expect(localSnapshots()).toContainEqual(['ls1', 'p1']);
   });
 
   it('keeping the copies, then signing out on a later visit, leaves them in this browser', async () => {
@@ -735,5 +739,70 @@ describe('switching to the cloud with projects in this browser, end to end', () 
     await waitForGoodLoad(markAgain);
     expect(screen.queryByRole('button', { name: 'Upload to Cloud' })).toBeNull();
     expect(cloudProjectNames()).toEqual(['Kept Plan', 'Kept Plan']);
+  });
+  describe('a sign-out this page did not start (another tab, or a revoked session)', () => {
+    // Firebase reports null to every GanttApp tab. Until v0.39.2 a tab using the
+    // cloud then removed this browser's projects, snapshots and settings, which
+    // only this browser held: a page using the cloud never writes them. Each test
+    // here fails with that removal restored, except the last, which holds either way.
+    const reportSignedOut = async () => {
+      await act(async () => { authListeners.forEach((listener) => listener(null)); });
+      await wait(300);
+    };
+
+    it('copies kept after an upload stay', async () => {
+      seedCloudPlan();
+      storeLocally(MIXED);
+      fake.config.readDelayMs = 60;
+      await openSettings();
+      await chooseCloudAndUpload();
+      await waitForOnScreen('Cloud Plan');
+      fireEvent.click(screen.getByRole('button', { name: KEEP }));
+      await waitFor(() => expect(pageText()).toContain(KEPT));
+      expect(localProjects()).toContainEqual(['p1', 'Local Plan']);
+
+      await reportSignedOut();
+
+      expect(localProjects()).toContainEqual(['p1', 'Local Plan']);
+      expect(localReleases()).toContainEqual(['lr1', 'p1']);
+      expect(localSnapshots()).toContainEqual(['ls1', 'p1']);
+    });
+
+    it('a project another tab saved here while this tab uses the cloud stays', async () => {
+      storeLocally(NORTH);
+      await openSettings();
+      await chooseCloudAndUpload();
+      await waitFor(() => expect(localStorage.getItem('ganttAppData')).toBeNull(), { timeout: 3000 });
+      // Another tab, still on this browser's storage, saves its whole data after an edit.
+      localStorage.setItem('ganttAppData', JSON.stringify({ projects: [{ id: 'T2', name: 'Made in another tab' }], releases: [] }));
+
+      await reportSignedOut();
+
+      expect(projectIdsIn(localStorage.getItem('ganttAppData'))).toContain('T2');
+    });
+
+    it('this browser\'s settings stay when a restore went straight to the cloud', async () => {
+      seedCloudPlan();
+      const stored = JSON.stringify({ projects: [], releases: [], preparedBy: 'Browser Person' });
+      localStorage.setItem('ganttAppData', stored);
+      localStorage.setItem(MODE_KEY, 'cloud');
+      await openSettings();
+      await waitFor(() => expect(cloudRadio()).toBeChecked(), { timeout: 3000 });
+
+      await reportSignedOut();
+
+      expect(localStorage.getItem('ganttAppData')).toContain('Browser Person');
+    });
+
+    it('in local mode, nothing is removed (holds with or without the removal)', async () => {
+      storeLocally(MIXED);
+      await openSettings();
+      await wait(100);
+
+      await reportSignedOut();
+
+      expect(localProjects()).toEqual([['p1', 'Local Plan'], ['L1', 'Fresh Plan']]);
+      expect(localSnapshots()).toEqual([['ls1', 'p1'], ['lsL1', 'L1']]);
+    });
   });
 });

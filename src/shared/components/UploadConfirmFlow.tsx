@@ -49,7 +49,7 @@ const SEEING_CLOUD = 'You are now seeing the cloud versions.';
 const DOWNLOAD_NOTE =
   "Saves this browser's copies, with their snapshots, as a file. You can import it later (Projects \u2192 Import), and GanttApp will ask whether to skip, copy or replace each project.";
 const KEEP_WARNING =
-  'If you keep them: the next time you open GanttApp in this browser, it opens in local mode and shows these copies, not your cloud data, and changes are saved only in this browser. To return to your cloud data, open Settings and choose Upload to Cloud: that skips these projects again and replaces your cloud settings with this browser\'s. Cancel there keeps GanttApp in local mode. Signing out now removes the copies from this browser; signing out on a later visit leaves them here for anyone who uses it.';
+  'If you keep them: the next time you open GanttApp in this browser, it opens in local mode and shows these copies, not your cloud data, and changes are saved only in this browser. To return to your cloud data, open Settings and choose Upload to Cloud: that skips these projects again and replaces your cloud settings with this browser\'s. Cancel there keeps GanttApp in local mode. Signing out leaves them here for anyone who uses this browser.';
 const REMOVED = "This browser's copies were removed.";
 const KEPT = "Kept this browser's copies. GanttApp will ask about them again next time.";
 

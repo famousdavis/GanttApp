@@ -15,6 +15,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '0.39.2',
+    date: 'December 12, 2026',
+    items: [
+      <><strong>Fixed</strong> &mdash; Signing out no longer deletes projects kept in this browser. Copies you chose to keep after an upload, and projects saved by another GanttApp tab, stay in this browser.</>,
+    ],
+  },
+  {
     version: '0.39.1',
     date: 'December 11, 2026',
     items: [

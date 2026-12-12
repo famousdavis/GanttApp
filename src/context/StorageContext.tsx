@@ -13,7 +13,6 @@ import type { AppData } from '../shared/types/app';
 import type { GanttStorageService, StorageMode } from '../shared/types/storage';
 import {
   LocalGanttStorageService,
-  clearLocalProjectData,
   removeLocalProjectCopies,
 } from '../shared/storage/local-gantt-storage-service';
 import { FirestoreGanttStorageServiceImpl } from '../shared/storage/firestore-gantt-storage-service';
@@ -212,6 +211,8 @@ export function StorageProvider({ children }: { children: ReactNode }) {
    *      reset + subsequent load effect.
    *   3. dispose the cloud service (unsubscribe listeners, remove
    *      beforeunload handler, clear internal state).
+   *      (No step 3.5 since v0.39.2: this browser's projects and snapshots
+   *      are never removed at a sign-out. See the note at that point.)
    *   4. Reset STORAGE_MODE_KEY to 'local'.
    *   5. setStorage(new LocalGanttStorageService()) — triggers the
    *      [storage] load effect in AppDataContext, which re-lowers
@@ -239,17 +240,13 @@ export function StorageProvider({ children }: { children: ReactNode }) {
       (storage as CloudGanttStorageService).dispose();
     }
 
-    // Step 3.5 (v0.27.0 — F1/F3/E2-gap): clear local project data from
-    // localStorage when signing out of cloud mode. The user's data is safely
-    // in Firestore; clearing prevents cross-user data leakage (closes the gap
-    // where switchToCloudMode would read localStorage on the next sign-in and
-    // upload the previous user's data into the new user's Firestore account).
-    // NOT called in local mode: user's only copy is on disk.
-    // Ordering: after dispose() (no new writes can start); before setStorage()
-    // (new LocalGanttStorageService sees empty localStorage → correct defaults).
-    if (storage.mode === 'cloud') {
-      clearLocalProjectData();
-    }
+    // No step 3.5 (removed in v0.39.2): a sign-out never removes this
+    // browser's projects or snapshots. A page using the cloud never writes them,
+    // so whatever is there is this browser's own: copies the person chose to
+    // keep after an upload, and projects another GanttApp tab saved. Removing
+    // them at every null auth callback (another tab's sign-out, a revoked
+    // session) lost that work. What stays is offered to the next person only
+    // through the confirmed upload question.
 
     // Step 4: reset storage mode key
     localStorage.setItem(STORAGE_MODE_KEY, 'local');

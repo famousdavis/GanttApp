@@ -91,8 +91,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // no awaiting caller. After user-initiated sign-out, this fires again
         // (firebaseSignOut triggers the callback); all cleanup steps are
         // idempotent (dispose() guards this.disposed; cancelPendingSaves finds
-        // no timer; clearLocalProjectData removes absent keys) so the second
-        // run is harmless.
+        // no timer; the key removals find nothing) so the second run is
+        // harmless. Since v0.39.2 no step removes this browser's projects.
         void runSignOutCleanup();
         setUser(null);
         setLoading(false);

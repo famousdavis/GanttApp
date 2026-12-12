@@ -2,10 +2,11 @@
 // Licensed under the GNU General Public License v3.0.
 // See LICENSE file in the project root for full license text.
 
-// StorageContext cloud-mode tests for Pass 1 (F1/F3/E2-gap):
-// verify clearLocalProjectData is called on sign-out from cloud mode but NOT
-// from local mode. Closes the cross-user data leak where switchToCloudMode
-// would have read stale localStorage and uploaded the previous user's data.
+// StorageContext sign-out tests. Since v0.39.2 no sign-out removes this
+// browser's projects, snapshots or settings, in cloud mode or local mode. v0.27.0
+// (F1/F3/E2-gap) removed them at a cloud sign-out, which also ran at every null
+// auth callback (another tab's sign-out, a revoked session) and deleted copies
+// the person had chosen to keep and work another tab had saved (ACCT26 §0).
 //
 // Mocking strategy:
 //   - LocalGanttStorageService: preserved as the real class via vi.importActual
@@ -159,10 +160,16 @@ describe('StorageContext — cloud mode sign-out (F1/F3/E2-gap)', () => {
     );
   });
 
-  it('calls clearLocalProjectData when signing out from cloud mode (F1/F3/E2-gap)', async () => {
-    // Trigger cloud restoration: storage mode key is 'cloud', user signed in,
-    // no ganttAppData in localStorage → direct cloud connect (no upload prompt).
+  it('leaves this browser\'s data when signing out from cloud mode (v0.39.2)', async () => {
+    // Cloud restoration: the mode key is 'cloud', the user is signed in, and
+    // the stored data holds no projects, so the page connects to the cloud
+    // directly (no upload prompt). What is stored is this browser's own: a cloud
+    // page never writes it. Fails with v0.27.0's step 3.5 restored.
     localStorage.setItem('ganttapp-storage-mode', 'cloud');
+    const stored = JSON.stringify({ projects: [], releases: [], preparedBy: 'Browser Person' });
+    const snapshots = JSON.stringify([{ id: 's1', projectId: 'p1', name: 'Kept', timestamp: '2026-01-01T00:00:00.000Z', releases: [] }]);
+    localStorage.setItem('ganttAppData', stored);
+    localStorage.setItem('ganttAppSnapshots', snapshots);
 
     const { result } = renderHook(() => useStorage(), { wrapper });
     await waitFor(() => expect(result.current.mode).toBe('cloud'));
@@ -171,7 +178,9 @@ describe('StorageContext — cloud mode sign-out (F1/F3/E2-gap)', () => {
       await result.current.performSignOutWithCleanup();
     });
 
-    expect(clearLocalProjectDataMock).toHaveBeenCalledTimes(1);
+    expect(clearLocalProjectDataMock).not.toHaveBeenCalled();
+    expect(localStorage.getItem('ganttAppData')).toBe(stored);
+    expect(localStorage.getItem('ganttAppSnapshots')).toBe(snapshots);
     expect(result.current.mode).toBe('local');
     expect(mockCloudService.cancelPendingSaves).toHaveBeenCalledTimes(1);
     expect(mockCloudService.dispose).toHaveBeenCalledTimes(1);

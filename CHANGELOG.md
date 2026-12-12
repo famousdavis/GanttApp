@@ -1,5 +1,11 @@
 # Change Log
 
+## Version 0.39.2 (2026-12-12)
+
+### Fixed
+
+- **Signing out no longer deletes projects kept in this browser.** Copies you chose to keep after an upload, and projects saved by another GanttApp tab, stay in this browser.
+
 ## Version 0.39.1 (2026-12-11)
 
 ### Fixed

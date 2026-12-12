@@ -245,8 +245,9 @@ export function StorageProvider({ children }: { children: ReactNode }) {
     // so whatever is there is this browser's own: copies the person chose to
     // keep after an upload, and projects another GanttApp tab saved. Removing
     // them at every null auth callback (another tab's sign-out, a revoked
-    // session) lost that work. What stays is offered to the next person only
-    // through the confirmed upload question.
+    // session) lost that work. What stays is shown at once, signed out, to
+    // whoever uses this browser next; only moving it into an account is a
+    // question they must confirm.
 
     // Step 4: reset storage mode key
     localStorage.setItem(STORAGE_MODE_KEY, 'local');

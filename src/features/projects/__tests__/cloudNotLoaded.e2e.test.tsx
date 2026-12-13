@@ -627,9 +627,12 @@ describe('a visit whose first cloud load failed, end to end', () => {
     await waitFor(() => expect(screen.queryByText(LOAD_FAILED_SHOWN)).toBeNull());
   });
 
-  it('a successful load leaves the message of a failed save in place', async () => {
-    // Passes before and after the change. It fails if a successful load
-    // starts clearing every cloud sync error instead of only its own.
+  it('a claim reload waits for a failed save to land, and keeps its change', async () => {
+    // Until v0.39.3 this test was "a successful load leaves the message of a
+    // failed save in place", and asserted that the claim reload saved nothing:
+    // it reloaded over the queued save, which is the loss v0.39.3 fixes. The
+    // reload now waits until the save lands (claimReload.e2e.test.tsx, L1);
+    // the message rule it guarded is tested there (U1), on the service.
     localStorage.setItem(MODE_KEY, 'cloud');
     renderApp();
     await waitFor(() => expect(onScreen()).toEqual(['Alpha', 'Beta']));
@@ -639,16 +642,15 @@ describe('a visit whose first cloud load failed, end to end', () => {
     commitField('Name', 'Ann');
     expect(await screen.findByText(SAVE_FAILED_SHOWN)).toBeInTheDocument();
 
-    fake.config.failCommits = null;
+    fake.config.failCommits = null; // its retry, 2 s after the failure, lands
     fake.state.docs.set('ganttapp_projects/p3', projectDoc('Gamma', 2));
-    const mark = fake.state.writes.length;
     claimEvent();
-    await waitFor(() => expect(onScreen()).toContain('Gamma'));
+    await waitFor(() => expect(onScreen()).toContain('Gamma'), { timeout: 6000 });
     await wait(300);
 
-    // The reload saved nothing, so no successful save can have cleared the message.
-    expect(fake.state.writes.slice(mark)).toEqual([]);
-    expect(screen.getByText(SAVE_FAILED_SHOWN)).toBeInTheDocument();
+    const settings = fake.state.docs.get('ganttapp_settings/u1') as { exportAttribution?: { name: string } };
+    expect(settings.exportAttribution?.name).toBe('Ann');
+    expect(screen.queryByText(SAVE_FAILED_SHOWN)).toBeNull();
   });
 });
 

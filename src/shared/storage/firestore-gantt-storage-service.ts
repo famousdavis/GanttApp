@@ -57,6 +57,7 @@ import { ProjectNotSavedError, VIEWER_CHANGE_NOT_SAVED_MESSAGE } from './cloud-n
 import { SnapshotsNotLoadedError } from './snapshots-not-loaded';
 
 const DEBOUNCE_MS = 200; // v0.27.0 (Pass 3, D1): reduced from 500ms
+const SAVED_POLL_MS = 50; // v0.39.3: how often whenSaved looks again
 
 // A save that failed for a reason that passes (offline, a timeout, a
 // transaction that kept meeting other writes) is tried again by itself: after
@@ -84,6 +85,8 @@ interface InFlightSave {
   pruned: Set<string>;
   /** The projects its phase 1 created, once that commit succeeded (G1b). */
   created: Project[];
+  /** v0.39.3: the load it was diffed against (`loads` when it was captured). */
+  load: number;
   settled: Promise<void>;
 }
 
@@ -137,6 +140,13 @@ export interface CloudGanttStorageService extends GanttStorageService {
   /** Resend an invitation email. Subject to per-invite send-count cap (5). */
   resendInvite(tokenId: string): Promise<void>;
   flushPendingWrites(): Promise<void>;
+  /**
+   * v0.39.3: resolves true once no save is queued (waiting for its debounce,
+   * its retry, or a Leave), and none is in flight; false at `boundMs`, or when
+   * the service is disposed. Judged from the queued data and the saves in
+   * flight, never from the timers, which are not cleared when they fire.
+   */
+  whenSaved?(boundMs: number): Promise<boolean>;
   /**
    * Cancel pending debounced save without executing. Pending edits discarded.
    * Used by sign-out and cloud→local switch when we want to abandon in-flight
@@ -194,6 +204,12 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
   // screen's data still holds the project while the baseline does not, so a
   // save of it would otherwise write it as new.
   private gone = new Set<string>();
+  // v0.39.3: the number of loads adopted. A save whose answer arrives after a
+  // later load was adopted does not install its data as the baseline: that
+  // data was read from the screen before the load, so a project the load
+  // brought (a shared project) would look new to every later save, and the
+  // rules would refuse them all.
+  private loads = 0;
 
   constructor(
     db: Firestore,
@@ -299,6 +315,7 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
       clearTimeout(this.debounceTimer);
     }
     this.debounceTimer = setTimeout(() => {
+      this.debounceTimer = null;
       this.executeSave();
     }, DEBOUNCE_MS);
   }
@@ -616,6 +633,16 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     }
   }
 
+  async whenSaved(boundMs: number): Promise<boolean> {
+    const deadline = Date.now() + boundMs;
+    while (!this.disposed) {
+      if (!this.pendingData && this.inFlight.size === 0) return true;
+      if (Date.now() >= deadline) return false;
+      await new Promise<void>((resolve) => { setTimeout(resolve, SAVED_POLL_MS); });
+    }
+    return false;
+  }
+
   /**
    * Cancel any pending debounced save without executing it. Pending edits
    * are intentionally discarded. Idempotent and safe to call after dispose().
@@ -748,6 +775,7 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
   private releaseSaves(): void {
     if (this.disposed || this.leaving.size > 0 || !this.pendingData || this.debounceTimer) return;
     this.debounceTimer = setTimeout(() => {
+      this.debounceTimer = null;
       this.executeSave();
     }, DEBOUNCE_MS);
   }
@@ -771,6 +799,7 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
    * the baseline it replaces in case AppDataContext does not apply this load.
    */
   private adopt(appData: AppData): void {
+    this.loads += 1;
     this.lastLoad = { returned: appData, previous: this.lastSavedState, previousDelivered: this.lastDelivered };
     this.lastSavedState = structuredClone(appData);
     // A project evicted here that this load holds again (the owner added this
@@ -904,6 +933,7 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
       data,
       pruned: new Set(),
       created: [],
+      load: this.loads,
       settled: new Promise<void>((resolve) => { settle = resolve; }),
     };
     this.inFlight.add(save);
@@ -913,8 +943,12 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
         this.db, this.uid, data, baseline, skipped, (created) => { save.created = created; },
       );
       // D: what the cloud holds after this save, less what was pruned meanwhile.
-      this.lastSavedState = withoutProjects(saved, save.pruned);
-      this.lastLoad = null; // the baseline is now this save's
+      // v0.39.3: unless a load was adopted while it was in flight. The load is
+      // the baseline then, and stays so (see `loads`).
+      if (save.load === this.loads) {
+        this.lastSavedState = withoutProjects(saved, save.pruned);
+        this.lastLoad = null; // the baseline is now this save's
+      }
       this.retryAttempts = 0;
       this.startDeferred();
       // Clears any prior surfaced error after a successful recovery save,

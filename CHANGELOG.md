@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- **Accepting a project invitation no longer loses changes that had not yet reached your account.** GanttApp now waits for them to be saved before it shows the shared project. Before, they could be lost, and sometimes no later change in that session was saved.
+- **Accepting a project invitation no longer loses changes that had not yet reached your account.** Before, they could be lost, and sometimes no later change in that session was saved.
 
 ## Version 0.39.2 (2026-12-12)
 

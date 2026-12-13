@@ -18,7 +18,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     version: '0.39.3',
     date: 'December 12, 2026',
     items: [
-      <><strong>Fixed</strong> &mdash; Accepting a project invitation no longer loses changes that had not yet reached your account. GanttApp now waits for them to be saved before it shows the shared project. Before, they could be lost, and sometimes no later change in that session was saved.</>,
+      <><strong>Fixed</strong> &mdash; Accepting a project invitation no longer loses changes that had not yet reached your account. Before, they could be lost, and sometimes no later change in that session was saved.</>,
     ],
   },
   {

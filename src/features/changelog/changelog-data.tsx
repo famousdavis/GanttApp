@@ -16,7 +16,7 @@ export interface ChangelogEntry {
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
     version: '0.39.3',
-    date: 'December 12, 2026',
+    date: 'December 13, 2026',
     items: [
       <><strong>Fixed</strong> &mdash; Accepting a project invitation no longer loses changes that had not yet reached your account. Before, they could be lost, and sometimes no later change in that session was saved.</>,
     ],

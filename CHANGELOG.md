@@ -1,6 +1,6 @@
 # Change Log
 
-## Version 0.39.3 (2026-12-12)
+## Version 0.39.3 (2026-12-13)
 
 ### Fixed
 

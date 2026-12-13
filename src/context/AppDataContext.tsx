@@ -12,6 +12,7 @@ import type { CloudGanttStorageService } from '../shared/storage';
 import type { GanttStorageService } from '../shared/types/storage';
 import { registerAppDataReset } from './appDataResetRegistry';
 import { INVITATIONS_ENABLED } from '../lib/feature-flags';
+import { CLAIM_RELOAD_SAVED_BOUND_MS, claimsThisApp, commitFocusedField, rebaseChange } from './claimReload';
 
 interface AppDataContextType {
   data: AppData;
@@ -133,6 +134,18 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   // that first load settles, because the page shows "Loading..." until then.
   const loadedFromRef = useRef<GanttStorageService>(storage);
 
+  // v0.39.3: an invitation-claim reload between its start (once this page's
+  // saves have landed) and its apply. Changes made meanwhile are held here,
+  // not saved, and made again on the loaded data when it is applied: a save
+  // sent from the data read before the load would delete the claimed project
+  // (refused by the rules) and lose the change. `settings` are the saved
+  // settings' values at the start; one changed by the apply is kept.
+  const reloadRef = useRef<{
+    storage: GanttStorageService;
+    edits: ((latest: AppData) => AppData)[];
+    settings: unknown[];
+  } | null>(null);
+
   // Chart settings
   const [chartColors, setChartColors] = useState<ChartColors>(DEFAULT_CHART_COLORS);
   const [activePreset, setActivePreset] = useState<string | undefined>(undefined);
@@ -168,6 +181,17 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   // Initial value is Mon–Fri so first-time users get non-workday warnings automatically.
   // The load effect overwrites this with stored data if present.
   const [globalWorkDays, setGlobalWorkDays] = useState<number[] | undefined>([...DEFAULT_WORK_DAYS]);
+
+  // v0.39.3: every saved setting and its setter, in one order, for reloadRef.
+  const settingValues: unknown[] = [chartColors, activePreset, displaySettings, solidBarLabel, hatchedBarLabel,
+    finishDateLabel, mostLikelyLineLabel, inProgressLabel, showTodayLine, todayDateOverride, showFinishDateLine,
+    showMostLikelyLine, showMonths, preparedBy, showPreparedBy, exportAttribution, globalWorkDays];
+  const settingSettersRef = useRef([setChartColors, setActivePreset, setDisplaySettings, setSolidBarLabel,
+    setHatchedBarLabel, setFinishDateLabel, setMostLikelyLineLabel, setInProgressLabel, setShowTodayLine,
+    setTodayDateOverride, setShowFinishDateLine, setShowMostLikelyLine, setShowMonths, setPreparedBy,
+    setShowPreparedBy, setExportAttribution, setGlobalWorkDays] as ((value: unknown) => void)[]);
+  const settingsRef = useRef(settingValues);
+  settingsRef.current = settingValues; // eslint-disable-line react-hooks/refs -- latest-value ref, read by the claim reload's async continuation
 
   // v18.0.0 — bumped to force the load effect to re-run when an invitation
   // claim transitions a user into a new project's members list. The
@@ -215,7 +239,12 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
             // recognize "this data change is a load, not an edit" and skip.
             loadedDataRef.current = loadedData;
             loadedFromRef.current = storage;
-            setData(loadedData);
+            // v0.39.3: a claim reload makes the changes held since its start
+            // again, on the loaded data (see reloadRef).
+            const reload = reloadRef.current?.storage === storage ? reloadRef.current : null;
+            const applied = reload ? reload.edits.reduce((latest, edit) => edit(latest), loadedData) : loadedData;
+            dataRef.current = applied;
+            setData(applied);
 
             // Load chart colors or use defaults
             if (loadedData.chartColors) {
@@ -288,12 +317,30 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
               const sanitized = sanitizeWorkDays(loadedData.globalWorkDays);
               if (sanitized) setGlobalWorkDays(sanitized);
             }
+
+            // v0.39.3: a setting changed since the claim reload's start keeps
+            // its value. Anything held is then saved, against this load, by
+            // the save effect: it saves only data that is not the load's.
+            let keptSetting = false;
+            if (reload) {
+              settingsRef.current.forEach((value, i) => {
+                if (value === reload.settings[i]) return;
+                settingSettersRef.current[i](value);
+                keptSetting = true;
+              });
+            }
+            if (applied !== loadedData || keptSetting) loadedDataRef.current = null;
           }
         }
       } catch (error) {
         console.error('Error loading data:', error instanceof Error ? error.message : 'Unknown error');
       } finally {
         if (!cancelled) {
+          // v0.39.3: applied or not, the claim reload has ended. Not applied,
+          // its held changes are on screen, and the save effect sends them
+          // against the baseline from before it, which a failed or set-aside
+          // read leaves in place.
+          reloadRef.current = null;
           if (storage.mode === 'local') loadedFromRef.current = storage;
           setLoading(false);
           // Allow save effect to run on subsequent changes (not the initial hydration)
@@ -321,15 +368,44 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   // finally block resets isResettingRef.current = false, so subsequent
   // user edits save normally.
   // Event name 'spert:models-changed' is a suite-wide contract — do not rename.
+  //
+  // v0.39.3: the reload no longer reads the account at once. It reloaded over
+  // saves that had not landed: their data, read from the screen before the
+  // reload, lacked the claimed project, so the save deleted it, the rules
+  // refused the whole save, and the change was lost; a save in flight whose
+  // answer came after the reload made every later save fail. Now:
+  //   1. another app's rows only: no reload (they add no GanttApp project);
+  //   2. a focused field's draft is committed, as a blur does;
+  //   3. the account is read only once no save is queued or in flight, judged
+  //      by the service (whenSaved), for at most CLAIM_RELOAD_SAVED_BOUND_MS;
+  //      at the bound the reload is not applied (see there);
+  //   4. changes made from then until the apply are held and made again on the
+  //      loaded data (reloadRef);
+  //   5. a save's answer that arrives after a later load does not become the
+  //      service's baseline (the service's `loads`).
   useEffect(() => {
     if (!INVITATIONS_ENABLED) return;
-    const handler = () => {
-      if (storage.mode !== 'cloud') return;
+    let active = true;
+    const reloadForClaim = async () => {
+      commitFocusedField();
+      const cloud = storage as CloudGanttStorageService;
+      const saved = cloud.whenSaved ? await cloud.whenSaved(CLAIM_RELOAD_SAVED_BOUND_MS) : true;
+      if (!active || !saved) return;
+      if (reloadRef.current?.storage !== storage) {
+        reloadRef.current = { storage, edits: [], settings: settingsRef.current };
+      }
       isResettingRef.current = true;
       setReloadCounter((n) => n + 1);
     };
+    const handler = (e: Event) => {
+      if (storage.mode !== 'cloud' || !claimsThisApp((e as CustomEvent).detail)) return;
+      void reloadForClaim();
+    };
     window.addEventListener('spert:models-changed', handler);
-    return () => window.removeEventListener('spert:models-changed', handler);
+    return () => {
+      active = false;
+      window.removeEventListener('spert:models-changed', handler);
+    };
   }, [storage]);
 
   // v0.27.0 (Pass 5, I2): evict a project and its releases from in-memory
@@ -490,9 +566,16 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   // dataRef moves with it, so a second update before the next render builds on
   // this one rather than on the rendered data.
   const updateData = (next: AppData | ((latest: AppData) => AppData)) => {
-    const newData = typeof next === 'function' ? next(dataRef.current) : next;
+    const before = dataRef.current;
+    const newData = typeof next === 'function' ? next(before) : next;
     dataRef.current = newData;
     setData(newData);
+    // v0.39.3: during a claim reload the change is held, not saved (reloadRef).
+    const reload = reloadRef.current;
+    if (reload && reload.storage === storage) {
+      reload.edits.push(typeof next === 'function' ? next : (latest) => rebaseChange(latest, before, newData));
+      return;
+    }
     if (storage === loadedFromRef.current) storage.saveAppData(newData);
   };
 

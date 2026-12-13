@@ -25,6 +25,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, cleanup, fireEvent } from '@testing-library/react';
+import { useLayoutEffect } from 'react';
 
 vi.setConfig({ testTimeout: 30000 });
 
@@ -329,7 +330,11 @@ function seed() {
   docs.set('ganttapp_settings/u1', { schemaVersion: 1, showTodayLine: true, showMonths: false, preparedBy: '', showPreparedBy: false });
 }
 
-function Probe() { holder.ctx = useAppData(); return null; }
+function Probe() {
+  const c = useAppData();
+  useLayoutEffect(() => { holder.ctx = c; });
+  return null;
+}
 /** Project A's name through the app's own buffered field, mounted only while not loading (pages/index.tsx). */
 function NameField() {
   const c = useAppData();

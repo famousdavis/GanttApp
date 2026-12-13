@@ -636,7 +636,7 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
   async whenSaved(boundMs: number): Promise<boolean> {
     const deadline = Date.now() + boundMs;
     while (!this.disposed) {
-      if (!this.pendingData && this.inFlight.size === 0 && this.leaving.size === 0) return true;
+      if (!this.pendingData && this.inFlight.size === 0) return true;
       if (Date.now() >= deadline) return false;
       await new Promise<void>((resolve) => { setTimeout(resolve, SAVED_POLL_MS); });
     }

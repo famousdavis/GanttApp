@@ -298,7 +298,7 @@ vi.mock('../../lib/firebase', () => ({
   getResendInvite: () => null,
 }));
 
-const holder = vi.hoisted(() => ({ svc: null as unknown, ctx: null as unknown, errors: [] as string[], reads: 0 }));
+const holder = vi.hoisted(() => ({ svc: null as unknown, ctx: null as unknown, errors: [] as string[], reads: 0, namesRead: [] as unknown[] }));
 vi.mock('../StorageContext', () => ({ useStorage: () => ({ storage: holder.svc }) }));
 
 import { AppDataProvider, useAppData } from '../AppDataContext';
@@ -365,6 +365,7 @@ async function mount() {
   await until(() => !ctx().loading && !!onScreen('A'));
   await sleep(400); // the listeners' first deliveries, and their save
   holder.reads = 0;
+  holder.namesRead = [];
 }
 
 type Rows = 'ganttapp' | 'other';
@@ -401,7 +402,13 @@ beforeEach(() => {
   seed();
   holder.errors = [];
   holder.reads = 0;
-  fake.config.onRead = (path) => { if (path.startsWith('ganttapp_settings/')) holder.reads += 1; };
+  holder.namesRead = [];
+  // Each account read ends with the settings document: count it, and note A's name in the account at that moment.
+  fake.config.onRead = (path) => {
+    if (!path.startsWith('ganttapp_settings/')) return;
+    holder.reads += 1;
+    holder.namesRead.push(fake.state.docs.get('ganttapp_projects/A')?.name);
+  };
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -502,6 +509,8 @@ describe.each([
     if (now && document.activeElement === now) act(() => { now.blur(); });
     await sleep(300);
     expect(onScreen('A')?.name).toBe('Alpha focused');
+    // The draft was committed and saved before the account was read, as a blur would have done.
+    if (rows === 'ganttapp') expect(holder.namesRead[0]).toBe('Alpha focused');
     await laterEditSaved(rows);
     expect(inAccount('ganttapp_projects/A')?.name).toBe('Alpha focused');
   });
@@ -530,6 +539,23 @@ describe('the claim reload, around its read', () => {
     expect(inAccount('ganttapp_projects/A')?.name).toBe('Alpha during the read');
     await laterEditSaved('ganttapp');
     expect(inAccount('ganttapp_projects/A')?.name).toBe('Alpha during the read');
+  });
+
+  it('R1b: the same, for a change given as whole data built from the screen before the reload', async () => {
+    await mount();
+    fake.config.readDelayMs = 300;
+    claim('ganttapp');
+    await until(() => ctx().loading, 2000);
+    await sleep(450);
+    expect(ctx().loading).toBe(true);
+    const shown = ctx().data; // as a handler holding the rendered data would build it
+    act(() => { ctx().updateData({ ...shown, projects: shown.projects.map(p => (p.id === 'A' ? { ...p, name: 'Alpha whole' } : p)) }); });
+    await until(() => !ctx().loading && !!onScreen('S'));
+    fake.config.readDelayMs = 0;
+    await sleep(600);
+    expect(onScreen('A')?.name).toBe('Alpha whole');
+    expect(inAccount('ganttapp_projects/A')?.name).toBe('Alpha whole');
+    await laterEditSaved('ganttapp');
   });
 
   it('R2: a setting changed while the reload reads keeps its value, and is saved', async () => {
@@ -582,6 +608,21 @@ describe("the service's baseline", () => {
     expect(inAccount('ganttapp_settings/u1')?.showMonths).toBe(true);
     expect(inAccount('ganttapp_projects/S')?.members).toEqual({ u2: 'owner', u1: 'editor' });
     expect(holder.errors).not.toContain(PERMISSION_DENIED_SHOWN);
+  });
+
+  it('S1: a save made during a Leave is sent when the Leave ends, so the claim reload need not wait for its bound', async () => {
+    fake.state.docs.set('ganttapp_projects/S', projectDoc('Shared plan', 'u2', { u2: 'owner', u1: 'editor' }, 1));
+    const service = new FirestoreGanttStorageServiceImpl({} as never, 'u1', (e) => { if (e) holder.errors.push(e); });
+    holder.svc = service;
+    const loaded = (await service.loadAppData())!;
+    fake.config.commitDelayMs = 500;
+    const leaving = service.leaveProject('S');
+    await service.saveAppData({ ...loaded, projects: loaded.projects.map(p => (p.id === 'A' ? { ...p, name: 'Alpha meanwhile' } : p)) });
+    await sleep(300); // its 200 ms debounce runs out while the Leave is in flight
+    await act(async () => { await leaving; });
+    fake.config.commitDelayMs = 0;
+    expect(await service.whenSaved(3000)).toBe(true);
+    expect(inAccount('ganttapp_projects/A')?.name).toBe('Alpha meanwhile');
   });
 
   it("U1: a successful load leaves a failed save's message in place", async () => {

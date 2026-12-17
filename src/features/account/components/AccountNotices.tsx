@@ -67,8 +67,10 @@ export function CandidatesNotice() {
   return (
     <div role="status" className="sf-notice sf-notice--info">
       <p>{candidatesText(n, GA_WORDS)}</p>
-      <button type="button" className="sf-notice-dismiss" onClick={reviewCandidates}>{REVIEW}</button>
-      <button type="button" className="sf-notice-dismiss" onClick={() => dismissCounted(user.uid)}>{DONT_SHOW_AGAIN}</button>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', flexShrink: 0 }}>
+        <button type="button" className="sf-notice-dismiss" onClick={reviewCandidates}>{REVIEW}</button>
+        <button type="button" className="sf-notice-dismiss" onClick={() => dismissCounted(user.uid)}>{DONT_SHOW_AGAIN}</button>
+      </div>
     </div>
   );
 }

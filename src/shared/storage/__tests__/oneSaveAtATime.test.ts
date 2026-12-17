@@ -363,7 +363,10 @@ describe('a snapshot not yet saved', () => {
     await wait(5);
     expect(service.hasUnsent()).toBe(true);
     expect(service.unsentChanges()).toEqual({ projects: [], other: true });
-    const flushed = service.flush(5000);
+    let done = false;
+    const flushed = service.flush(5000).then(() => { done = true; });
+    await wait(20);
+    expect(done).toBe(false); // a sign-out gives it its 5 s too
     open();
     await flushed;
     await saved;

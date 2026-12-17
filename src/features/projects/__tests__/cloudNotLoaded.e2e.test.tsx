@@ -2,35 +2,26 @@
 // Licensed under the GNU General Public License v3.0.
 // See LICENSE file in the project root for full license text.
 
-// End to end: what the app does on a visit whose first cloud load failed.
-// Nothing on screen then came from the cloud, and the app has nothing to
-// compare an edit against, so it must not write anything to the cloud:
-// deleting or copying a project, importing, and saving or deleting a
-// snapshot are refused with a message saying so, and nothing changes on
-// screen that a reload would undo.
+// End to end: what the app does on a visit whose first account load failed.
+// Nothing then came from the account, and the app has nothing to compare an
+// edit against, so it must not write anything to it. Since v0.40.0 the page
+// says the account could not be reached and shows no projects, so none can be
+// deleted or copied (cloudRefusals.test.tsx holds those refusals in the hook).
+// An import and a snapshot's save or delete are refused with a message here,
+// though the page offers neither in that state.
 //
-// Nothing of the app is mocked. The auth, storage and app-data providers,
-// the cloud service and its save executor, the Settings tab, and the real
-// project, snapshot and import hooks all run. Only firebase/* (an in-memory
-// Firestore and a signed-in user) and lib/firebase are replaced. A small
-// probe calls the real hooks and shows what is on screen.
+// Nothing of the app is mocked. The providers, the session, the cloud service
+// and its save executor, the Settings tab, and the real project, snapshot and
+// import hooks all run. Only firebase/* (an in-memory Firestore and a
+// signed-in user) and lib/firebase are replaced. A small probe calls the real
+// hooks and shows what is on screen.
 //
 // The load fails because reading the settings document is refused. Listing
 // projects and snapshots still works, which is how a snapshot write could
 // still reach the cloud.
 //
-// Two ways into that state:
-// - a visit in cloud mode with nothing stored in this browser. Nothing is on
-//   screen, which is enough for the snapshot and import tests;
-// - a visit in cloud mode with this browser's own copies of both cloud
-//   projects. The upload prompt is confirmed, both are skipped as already in
-//   the cloud, and the load that follows fails. The copies stay on screen,
-//   and the project delete and copy act on what is on screen.
-//
-// Downloading every project as a file reads the cloud without changing what
-// the app compares its saves with. In the state above the message and the
-// refusals stay; after a download in a session whose load succeeded, the next
-// save does not delete a project added on another device since the load.
+// Until v0.40.0 this file also covered "Download All Projects as JSON", which
+// is gone (Export All writes what the page shows).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, act, fireEvent, waitFor, within, cleanup, configure } from '@testing-library/react';
@@ -186,6 +177,7 @@ vi.mock('../../../lib/firebase', () => ({
   auth: { currentUser: { uid: 'u1' } },
   db: {},
   isFirebaseAvailable: true,
+  replaceFirestore: async () => {},
   getSendInvitationEmail: () => null,
   getClaimPendingInvitations: () => null,
   getRevokeInvite: () => null,
@@ -193,28 +185,24 @@ vi.mock('../../../lib/firebase', () => ({
 }));
 
 import { FullWrapper } from '../../../test/FullWrapper';
+import { newPage, signedInBefore } from '../../../test/account/newPage';
+import { SaveFailedNotice, UnreachableBody } from '../../account/components/AccountNotices';
+import { signOutByChoice } from '../../account/lib/controller';
 import { SettingsTab } from '../../settings/SettingsTab';
 import { useAppData } from '../../../context/AppDataContext';
 import { useStorage } from '../../../context/StorageContext';
-import { useProjects } from '../useProjects';
 import { useSnapshots } from '../../chart/useSnapshots';
 import { useImportState } from '../hooks/useImportState';
 import { FirestoreGanttStorageServiceImpl } from '../../../shared/storage/firestore-gantt-storage-service';
 import { DEFAULT_CHART_COLORS } from '../../../shared/utils';
-import { TOS_VERSION } from '../../../lib/version';
 
 const REASON = 'Your cloud data did not load, so changes cannot be saved. Reload the page to try again.';
-const DELETE_REFUSED = `This project was not deleted. ${REASON}`;
-const COPY_REFUSED = `This project was not copied. ${REASON}`;
 const IMPORT_REFUSED = `Nothing was imported. ${REASON}`;
 const SNAPSHOT_SAVE_REFUSED = `Snapshot not saved. ${REASON}`;
 const SNAPSHOT_DELETE_REFUSED = `Snapshot not deleted. ${REASON}`;
-const LOAD_FAILED_SHOWN =
-  'Cloud sync error: Your cloud data did not load, so changes are not being saved. Reload the page to try again.';
+const LOAD_FAILED_SHOWN = /^Couldn't reach your account/;
 const SAVE_FAILED_SHOWN = 'Cloud sync error: Service temporarily unavailable. Please try again later.';
-const SEEING_CLOUD = 'You are now seeing the cloud versions.';
 const FAILURE = Object.assign(new Error('raw transport detail'), { code: 'unavailable' });
-const MODE_KEY = 'ganttapp-storage-mode';
 const S1_PATH = 'ganttapp_projects/p1/snapshots/s1';
 const STAMP = '2026-01-01T00:00:00.000Z';
 
@@ -315,10 +303,9 @@ function disposeServices() {
 // ---- The probe: the real hooks, with a button for each action.
 
 function Probe() {
-  const { data, updateData, loading } = useAppData();
+  const { data, updateData, loading, unreachable, beginImport } = useAppData();
   const { storage } = useStorage();
   const [selected, setSelected] = useState('p1');
-  const { deleteProject, cloneProject } = useProjects();
   const snapshots = useSnapshots('p1');
   const importer = useImportState({
     data,
@@ -326,7 +313,7 @@ function Probe() {
     updateData,
     onReplaceSnapshots: snapshots.replaceAllSnapshots,
     onChangeSnapshots: snapshots.changeSnapshots,
-    beginImport: ctx.beginImport,
+    beginImport,
     selectedProjectId: selected,
     setSelectedProjectId: setSelected,
     appDataLoading: loading,
@@ -339,15 +326,13 @@ function Probe() {
   });
   return (
     <section>
+      {unreachable && <UnreachableBody />}
       <ul aria-label="Projects on screen">
         {data.projects.map((p) => <li key={p.id}>{p.name}</li>)}
       </ul>
       <p data-testid="import-banner">{importer.importBanner?.text ?? ''}</p>
       <p data-testid="import-preview">{importer.importPreview?.mode ?? 'none'}</p>
       <input type="file" aria-label="Import file" onChange={importer.handleImport} />
-      <button onClick={() => deleteProject('p1', selected, setSelected)}>Delete project p1</button>
-      <button onClick={() => cloneProject('p1')}>Copy project p1</button>
-      <button onClick={() => cloneProject('p2')}>Copy project p2</button>
       <button onClick={saveSnapshot}>Save a snapshot</button>
       <button onClick={() => snapshots.deleteSnapshot('s1')}>Delete snapshot s1</button>
       <button onClick={importer.handleConfirmMerge}>Confirm the import</button>
@@ -365,7 +350,10 @@ const wait = async (ms: number) => {
   for (let t = 0; t < ms; t += 5) await act(() => new Promise<void>((resolve) => { setTimeout(resolve, 5); }));
 };
 
-const renderApp = () => render(<FullWrapper><SettingsTab /><Probe /></FullWrapper>);
+const renderApp = () => {
+  newPage();
+  return render(<FullWrapper><SaveFailedNotice /><SettingsTab /><Probe /></FullWrapper>);
+};
 
 const projectList = () => screen.getByRole('list', { name: 'Projects on screen' });
 const onScreen = () => within(projectList()).queryAllByRole('listitem').map((item) => item.textContent ?? '');
@@ -396,20 +384,6 @@ const snapshotDocs = () =>
   Object.fromEntries(Array.from(fake.state.docs.entries()).filter(([path]) => path.includes('/snapshots/')));
 const snapshotWritesSince = (mark: number) =>
   fake.state.writes.slice(mark).filter((w) => w.path.includes('/snapshots/'));
-const cloudProjectIds = () =>
-  Array.from(fake.state.docs.keys()).filter((p) => /^ganttapp_projects\/[^/]+$/.test(p)).map((p) => p.split('/')[1]).sort();
-
-/** Keeps each downloaded file instead of handing it to the browser. */
-function captureDownloads(): Blob[] {
-  const files: Blob[] = [];
-  vi.spyOn(URL, 'createObjectURL').mockImplementation((file: Blob | MediaSource) => {
-    files.push(file as Blob);
-    return `blob:test/${files.length}`;
-  });
-  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-  return files;
-}
 const bannerText = () => screen.getByTestId('import-banner').textContent;
 const claimEvent = () => act(() => {
   window.dispatchEvent(new CustomEvent('spert:models-changed', { detail: { claimed: [] } }));
@@ -433,25 +407,11 @@ async function settleAfterFailedLoad() {
   await wait(300);
 }
 
-/** Cloud mode, nothing stored in this browser; the first cloud load fails. */
+/** A restored session whose first account load fails. */
 async function openWithFailedCloudLoad() {
-  localStorage.setItem(MODE_KEY, 'cloud');
+  signedInBefore();
   fake.config.denySettingsRead = true;
   renderApp();
-  await settleAfterFailedLoad();
-}
-
-/**
- * Cloud mode with this browser's copies of p1 and p2. The upload prompt is
- * confirmed, both are skipped, and the cloud load after the switch fails.
- */
-async function confirmUploadWithFailedCloudLoad() {
-  localStorage.setItem(MODE_KEY, 'cloud');
-  localStorage.setItem('ganttAppData', JSON.stringify(LOCAL_COPIES));
-  fake.config.denySettingsRead = true;
-  fake.config.settingsReadsAllowed = 1; // the upload's own read, so the load is what fails
-  renderApp();
-  fireEvent.click(await screen.findByRole('button', { name: 'Upload to Cloud' }));
   await settleAfterFailedLoad();
 }
 
@@ -462,9 +422,6 @@ describe('a visit whose first cloud load failed, end to end', () => {
     fake.reset();
     seedCloud();
     localStorage.clear();
-    // Satisfy the terms-of-service gate from the local cache, so the user is
-    // let through by the check itself rather than by its error fallback.
-    localStorage.setItem('spert_tos_accepted_version', TOS_VERSION);
     loads.length = 0;
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -477,63 +434,6 @@ describe('a visit whose first cloud load failed, end to end', () => {
     cleanup();
     disposeServices();
     vi.restoreAllMocks();
-  });
-
-  it('refuses to delete a project: its cloud snapshots stay, it stays on screen, and the message says so', async () => {
-    // Fails when the check that runs before the delete changes anything is
-    // removed: the project then vanishes from the screen, although the cloud
-    // service still refuses to delete its snapshots. With that check and the
-    // service's refusal both removed, the delete removes the snapshots from
-    // the cloud. The service's refusal removed alone changes nothing here:
-    // the check refuses first.
-    await confirmUploadWithFailedCloudLoad();
-    const before = snapshotDocs();
-    expect(Object.keys(before)).toEqual([S1_PATH, 'ganttapp_projects/p1/snapshots/s2']);
-    expect(onScreen()).toEqual(['Alpha', 'Beta']);
-
-    const screenChanges = watchScreen();
-    fireEvent.click(screen.getByRole('button', { name: 'Delete project p1' }));
-    await wait(300);
-
-    expect(snapshotDocs()).toEqual(before);
-    expect(screenChanges()).toEqual([]);
-    expect(alertSpy.mock.calls).toEqual([[DELETE_REFUSED]]);
-  });
-
-  it('refuses to copy a project that has snapshots: no snapshot is written and no copy appears', async () => {
-    // Fails when the check that runs before the copy changes anything is
-    // removed: a copy then appears, although the service still refuses its
-    // snapshots. With that check and the service's refusal both removed, the
-    // copy writes snapshots to the cloud. The service's refusal removed alone
-    // changes nothing here: the check refuses first.
-    await confirmUploadWithFailedCloudLoad();
-    expect(onScreen()).toEqual(['Alpha', 'Beta']);
-    const before = snapshotDocs();
-    const mark = fake.state.writes.length;
-
-    const screenChanges = watchScreen();
-    fireEvent.click(screen.getByRole('button', { name: 'Copy project p1' }));
-    await wait(300);
-
-    expect(snapshotWritesSince(mark)).toEqual([]);
-    expect(snapshotDocs()).toEqual(before);
-    expect(screenChanges()).toEqual([]);
-    expect(alertSpy.mock.calls).toEqual([[COPY_REFUSED]]);
-  });
-
-  it('refuses to copy a project that has no snapshots: no copy appears, and the message says so', async () => {
-    // A project with no snapshots never reaches a snapshot write, so only
-    // the check that runs before the copy changes anything can refuse it,
-    // and that check asks the cloud service (the service).
-    await confirmUploadWithFailedCloudLoad();
-    expect(onScreen()).toEqual(['Alpha', 'Beta']);
-
-    const screenChanges = watchScreen();
-    fireEvent.click(screen.getByRole('button', { name: 'Copy project p2' }));
-    await wait(300);
-
-    expect(screenChanges()).toEqual([]);
-    expect(alertSpy.mock.calls).toEqual([[COPY_REFUSED]]);
   });
 
   it('refuses to save a snapshot', async () => {
@@ -605,20 +505,19 @@ describe('a visit whose first cloud load failed, end to end', () => {
     expect(screenChanges()).toEqual([]);
   });
 
-  it('clears the load-failure message when the user switches to local storage', async () => {
-    // The message is the cloud service's report of the failed load (the
-    // service). Fails also when switching to local storage stops clearing it.
+  it('shows this browser\'s projects, and no such message, once the person signs out', async () => {
+    localStorage.setItem('ganttAppData', JSON.stringify(LOCAL_COPIES));
     await openWithFailedCloudLoad();
     expect(await screen.findByText(LOAD_FAILED_SHOWN)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('radio', { name: /Local \(browser only\)/ }));
+    expect(onScreen()).toEqual([]);
+    await act(async () => { await signOutByChoice(); });
 
-    await waitFor(() => expect(screen.queryByText(LOAD_FAILED_SHOWN)).toBeNull());
+    await waitFor(() => expect(onScreen()).toEqual(['Alpha', 'Beta']));
+    expect(screen.queryByText(LOAD_FAILED_SHOWN)).toBeNull();
   });
 
   it('clears the load-failure message when a later load succeeds', async () => {
-    // The message is the cloud service's report of the failed load, and a
-    // later good load clears it (the service).
     await openWithFailedCloudLoad();
     expect(await screen.findByText(LOAD_FAILED_SHOWN)).toBeInTheDocument();
 
@@ -635,7 +534,7 @@ describe('a visit whose first cloud load failed, end to end', () => {
     // it reloaded over the queued save, which is the loss v0.39.3 fixes. The
     // reload now waits until the save lands (claimReload.e2e.test.tsx, L1);
     // the message rule it guarded is tested there (U1), on the service.
-    localStorage.setItem(MODE_KEY, 'cloud');
+    signedInBefore();
     renderApp();
     await waitFor(() => expect(onScreen()).toEqual(['Alpha', 'Beta']));
     await wait(400);
@@ -653,101 +552,5 @@ describe('a visit whose first cloud load failed, end to end', () => {
     const settings = fake.state.docs.get('ganttapp_settings/u1') as { exportAttribution?: { name: string } };
     expect(settings.exportAttribution?.name).toBe('Ann');
     expect(screen.queryByText(SAVE_FAILED_SHOWN)).toBeNull();
-  });
-});
-
-describe('downloading every project as a file, end to end', () => {
-  let alertSpy: ReturnType<typeof vi.spyOn>;
-
-  beforeEach(() => {
-    fake.reset();
-    seedCloud();
-    localStorage.clear();
-    // The terms-of-service gate, satisfied from the local cache as above.
-    localStorage.setItem('spert_tos_accepted_version', TOS_VERSION);
-    loads.length = 0;
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
-    trackServices();
-  });
-
-  afterEach(() => {
-    cleanup();
-    disposeServices();
-    vi.restoreAllMocks();
-  });
-
-  it('after a failed first load, leaves the message and the refusals in place, and a delete still changes nothing', async () => {
-    // The download reads the cloud for its file and nothing more. Fails when
-    // the download reads by loading, or when its read takes what it read as
-    // the data saves are compared with: the message then goes, the prompt
-    // says the cloud versions are on screen when this browser's copies are,
-    // and the delete is no longer refused, so it removes the project's
-    // snapshots from the cloud.
-    await confirmUploadWithFailedCloudLoad();
-    expect(await screen.findByText(LOAD_FAILED_SHOWN)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Download these copies' })).toBeInTheDocument();
-    const service = loads.find((l) => !l.ok)!.service;
-    const before = snapshotDocs();
-    const files = captureDownloads();
-
-    // The cloud can be read again, so the download's read succeeds: a file
-    // is made only from a read that found projects.
-    fake.config.denySettingsRead = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Download All Projects as JSON' }));
-    await waitFor(() => expect(files).toHaveLength(1));
-    await wait(100);
-    const afterDownload = {
-      message: screen.queryByText(LOAD_FAILED_SHOWN) !== null,
-      canWrite: service.canWrite(),
-      prompt: screen.queryByRole('button', { name: 'Download these copies' }) !== null,
-      seeingCloud: screen.queryByText(SEEING_CLOUD) !== null,
-    };
-
-    const screenChanges = watchScreen();
-    fireEvent.click(screen.getByRole('button', { name: 'Delete project p1' }));
-    await wait(300);
-
-    // One assertion, so that a failure shows every part of what happened.
-    expect({
-      ...afterDownload,
-      snapshots: Object.keys(snapshotDocs()),
-      screenChanges: screenChanges(),
-      alerts: alertSpy.mock.calls,
-    }).toEqual({
-      message: true, canWrite: false, prompt: true, seeingCloud: false,
-      snapshots: Object.keys(before), screenChanges: [], alerts: [[DELETE_REFUSED]],
-    });
-  });
-
-  it('in a session whose load succeeded, the next save deletes no project added on another device', async () => {
-    // The screen does not show a project added elsewhere after the load, so
-    // a save compared with a read that holds it deletes it. Fails when the
-    // download reads by loading, or when its read takes what it read as the
-    // data saves are compared with. The first live update comes from the
-    // cache, as in a browser.
-    fake.config.snapshots = 'cache-first';
-    localStorage.setItem(MODE_KEY, 'cloud');
-    renderApp();
-    await waitFor(() => expect(onScreen()).toEqual(['Alpha', 'Beta']));
-    await wait(400);
-    expect(cloudProjectIds()).toEqual(['p1', 'p2']);
-
-    fake.state.docs.set('ganttapp_projects/p3', projectDoc('Gamma', 2));
-    fake.state.docs.set('ganttapp_projects/p3/releases/r9', releaseDoc('Elsewhere', 0));
-    const files = captureDownloads();
-    fireEvent.click(screen.getByRole('button', { name: 'Download All Projects as JSON' }));
-    await waitFor(() => expect(files).toHaveLength(1));
-
-    commitField('Name', 'Ann');
-    await wait(400);
-
-    const settings = fake.state.docs.get('ganttapp_settings/u1') as { exportAttribution?: { name: string } };
-    expect({
-      editSaved: settings.exportAttribution?.name,
-      projects: cloudProjectIds(),
-      itsRelease: fake.state.docs.has('ganttapp_projects/p3/releases/r9'),
-    }).toEqual({ editSaved: 'Ann', projects: ['p1', 'p2', 'p3'], itsRelease: true });
   });
 });

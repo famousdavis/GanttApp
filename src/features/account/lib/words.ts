@@ -47,7 +47,7 @@ export const claimRefusedText = (n: number): Segments => markSegments(n === 1 ? 
 
 /**
  * A project deleted, or this person's access to it removed, on another device, while this page had unsent changes to
- * it. PENDING-WORDS: the sentence is approved for two other notices; its use here waits for William.
+ * it. William approved the sentence for this notice too, on 2026-12-17.
  */
 export const EVICTION_LOST_TEXT = UNSENT_LOST_ADDENDUM;
 

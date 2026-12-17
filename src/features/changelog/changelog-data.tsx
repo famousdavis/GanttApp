@@ -15,6 +15,26 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '0.40.0',
+    date: 'December 17, 2026',
+    items: [
+      <><strong>Changed</strong> &mdash; Signing in now means your account. Signed in, you see and save the projects in your account. Signed out, you see the projects saved in this browser. There is no separate storage setting.</>,
+      <><strong>Changed</strong> &mdash; Signing in or out never deletes the projects saved in this browser. When you move a project into your account, it leaves this browser only once it&apos;s safely there, and you can keep a copy here.</>,
+      <><strong>Changed</strong> &mdash; The account button opens one small dialog, on every page. Sign-in and storage are no longer in Settings.</>,
+      <><strong>Changed</strong> &mdash; You can move this browser&apos;s projects into your account from that dialog. Nothing is ticked until you choose. Each one arrives as a new project, with its color and archive.</>,
+      <><strong>Changed</strong> &mdash; Moving a project never changes your account&apos;s settings. If this browser&apos;s work week is different from your account&apos;s, a project with no work week of its own keeps this browser&apos;s, shown as its custom work week.</>,
+      <><strong>Changed</strong> &mdash; Download All Projects as JSON is gone from Settings. Export All on the Projects page does the job. When you import a file you exported while signed in, &ldquo;Merge into workspace&rdquo; is now selected first, instead of &ldquo;Replace entire workspace&rdquo;.</>,
+      <><strong>Changed</strong> &mdash; Signing in asks which account to use, so a shared computer doesn&apos;t sign you in as the last person.</>,
+      <><strong>Added</strong> &mdash; If some changes haven&apos;t reached your account when you sign out, you&apos;re asked whether to stay signed in, keep your project edits in this browser for your account, or sign out anyway.</>,
+      <><strong>Added</strong> &mdash; If your account can&apos;t be reached, GanttApp says so and keeps trying, instead of showing an empty list.</>,
+      <><strong>Fixed</strong> &mdash; A shared project no longer stays hidden when a save is slow. If you accepted an invitation while a change took more than 10 seconds to save, the project didn&apos;t appear until your next visit. It now appears once the change is saved.</>,
+      <><strong>Fixed</strong> &mdash; Text in an open form is no longer cleared when a shared project arrives.</>,
+      <><strong>Fixed</strong> &mdash; Two quick changes on a poor connection no longer end with the older one. If you made two changes a few seconds apart while offline or on a slow connection, the earlier one could be what reached your account, even though your screen showed the later one.</>,
+      <><strong>Fixed</strong> &mdash; Two rarer losses are fixed. Merging an import while a shared project was arriving could delete that project&apos;s snapshots. And after you deleted a project that was already deleted on another device, later changes weren&apos;t saved.</>,
+      <>If a GanttApp tab has been open since before this release, reload it.</>,
+    ],
+  },
+  {
     version: '0.39.3',
     date: 'December 13, 2026',
     items: [

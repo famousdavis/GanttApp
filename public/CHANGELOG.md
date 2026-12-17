@@ -1,5 +1,31 @@
 # Change Log
 
+## Version 0.40.0 (2026-12-17)
+
+### Changed
+
+- **Signing in now means your account.** Signed in, you see and save the projects in your account. Signed out, you see the projects saved in this browser. There is no separate storage setting.
+- **Signing in or out never deletes the projects saved in this browser.** When you move a project into your account, it leaves this browser only once it's safely there, and you can keep a copy here.
+- **The account button opens one small dialog, on every page.** Sign-in and storage are no longer in Settings.
+- **You can move this browser's projects into your account from that dialog.** Nothing is ticked until you choose. Each one arrives as a new project, with its color and archive.
+- **Moving a project never changes your account's settings.** If this browser's work week is different from your account's, a project with no work week of its own keeps this browser's, shown as its custom work week.
+- **Download All Projects as JSON is gone from Settings.** Export All on the Projects page does the job. When you import a file you exported while signed in, "Merge into workspace" is now selected first, instead of "Replace entire workspace".
+- **Signing in asks which account to use,** so a shared computer doesn't sign you in as the last person.
+
+### Added
+
+- **If some changes haven't reached your account when you sign out, you're asked** whether to stay signed in, keep your project edits in this browser for your account, or sign out anyway.
+- **If your account can't be reached, GanttApp says so and keeps trying,** instead of showing an empty list.
+
+### Fixed
+
+- **A shared project no longer stays hidden when a save is slow.** If you accepted an invitation while a change took more than 10 seconds to save, the project didn't appear until your next visit. It now appears once the change is saved.
+- **Text in an open form is no longer cleared when a shared project arrives.**
+- **Two quick changes on a poor connection no longer end with the older one.** If you made two changes a few seconds apart while offline or on a slow connection, the earlier one could be what reached your account, even though your screen showed the later one.
+- **Two rarer losses are fixed.** Merging an import while a shared project was arriving could delete that project's snapshots. And after you deleted a project that was already deleted on another device, later changes weren't saved.
+
+If a GanttApp tab has been open since before this release, reload it.
+
 ## Version 0.39.3 (2026-12-13)
 
 ### Fixed

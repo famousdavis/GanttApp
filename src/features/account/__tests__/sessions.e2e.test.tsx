@@ -468,6 +468,17 @@ describe('what a session leaves in this browser', () => {
     expect(traces()).toEqual(['ganttapp-planted']);
   });
 
+  it.each(['by choice', 'elsewhere'])('a project another tab saved here meanwhile stays, and is shown after a sign-out (%s)', async (how) => {
+    await restoreAs('ann');
+    const other = { ...BROWSER, projects: [...BROWSER.projects, { id: 'b3', name: 'From the other tab' }] };
+    localStorage.setItem('ganttAppData', JSON.stringify(other));
+    await rename('a1', 'Account one, edited');
+    if (how === 'by choice') await signOutByHand();
+    else await report(null);
+    expect(JSON.parse(stored()!)).toEqual(other);
+    expect(names()).toEqual(['Browser one', 'Browser two', 'From the other tab']);
+  });
+
   it('this browser\'s projects, snapshots, settings, theme and caution, byte for byte, through every turn (T2)', async () => {
     const KEPT = { 'gantt-theme': 'dark', 'ganttapp-suppress-local-warning': 'true', spert_firstRun_seen: 'true', 'ganttapp-storage-mode': 'cloud' };
     Object.entries(KEPT).forEach(([k, v]) => localStorage.setItem(k, v));
@@ -500,5 +511,35 @@ describe('what a session leaves in this browser', () => {
     expect(storedNames()).toEqual(['Browser one', 'Browser two']);
     expect(kept()).toEqual(before);
     expect(getAccountState().candidates).toEqual([]);
+  });
+});
+
+describe('Export All (E9)', () => {
+  const exported = async () => {
+    const files: Blob[] = [];
+    Object.assign(URL, { createObjectURL: (file: Blob) => { files.push(file); return 'blob:test'; }, revokeObjectURL: () => {} });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    await click(button(/export all/i));
+    expect(files).toHaveLength(1);
+    return JSON.parse(await new Response(files[0]).text());
+  };
+
+  it('signed in: the account\'s whole workspace, marked so, with no account id in it', async () => {
+    cloud.docs.set('ganttapp_projects/a1/snapshots/s1', { name: 'Cloud snap', timestamp: '2026-01-02T00:00:00.000Z', releases: [] });
+    await restoreAs('ann');
+    const file = await exported();
+    expect(file).toMatchObject({ _exportType: 'ganttapp-all-projects', projects: [{ id: 'a1', name: 'Account one' }] });
+    expect(file.snapshots).toHaveLength(1);
+    expect(typeof file._exportedAt).toBe('string');
+    expect(file).not.toHaveProperty('_storageRef');
+    expect(JSON.stringify(file)).not.toMatch(/ann|owner/);
+  });
+
+  it('signed out: as before, with no mark', async () => {
+    await openPage(Home);
+    const file = await exported();
+    expect(file.projects.map((p: { name: string }) => p.name)).toEqual(['Browser one', 'Browser two']);
+    expect(file).not.toHaveProperty('_exportType');
+    expect(file).not.toHaveProperty('_storageRef');
   });
 });

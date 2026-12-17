@@ -189,6 +189,25 @@ describe('useChartEditing', () => {
       expect(result.current.tempReleaseName).toBe('');
     });
 
+    it('writes a name back only if it was changed, over what arrived since (R-G30)', () => {
+      const { result } = renderHook(() => ({ edit: useChartEditing(), page: useAppData() }), { wrapper });
+      const release = (name: string) => ({ ...testRelease, name });
+      const arrives = (name: string) => act(() => {
+        result.current.page.updateData({ projects: testData.projects, releases: [release(name)] });
+      });
+      const names = () => result.current.page.data.releases.map((r) => r.name);
+      arrives('Opened');
+      act(() => { result.current.edit.startEditReleaseName('r1', 'Opened'); });
+      arrives('Newer');
+      act(() => { result.current.edit.saveReleaseNameEdit(); });
+      expect(names()).toEqual(['Newer']);
+      expect(result.current.edit.editingReleaseId).toBeNull();
+      act(() => { result.current.edit.startEditReleaseName('r1', 'Newer'); });
+      act(() => { result.current.edit.setTempReleaseName('Typed'); });
+      act(() => { result.current.edit.saveReleaseNameEdit(); });
+      expect(names()).toEqual(['Typed']);
+    });
+
     it('hasActiveEditor is true when editing release name', () => {
       const { result } = renderHook(() => useChartEditing(), { wrapper });
 

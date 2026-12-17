@@ -80,8 +80,8 @@ function seedData(data: AppData) {
 function renderProjectsHook() {
   return renderHook(() => {
     const projects = useProjects();
-    const { data } = useAppData();
-    return { ...projects, data };
+    const { data, updateData } = useAppData();
+    return { ...projects, data, updateData };
   }, { wrapper });
 }
 
@@ -293,6 +293,25 @@ describe('useProjects', () => {
       const stored = JSON.parse(localStorage.getItem('ganttAppData')!);
       expect(stored.projects[0].name).toBe('Updated');
       expect(stored.projects[0].finishDate).toBe('2026-10-15');
+    });
+
+    // v0.40.0: a reload of the account leaves the form open over a newer project (R-G30).
+    it.each([
+      ['name', () => {}, {}],
+      ['name', (h: ReturnType<typeof useProjects>) => h.setProjectName('Typed'), { name: 'Typed' }],
+      ['finish date', (h: ReturnType<typeof useProjects>) => h.setProjectFinishDate('2026-10-15'), { finishDate: '2026-10-15' }],
+      ['work week', (h: ReturnType<typeof useProjects>) => h.setProjectWorkDays([1]), { workDays: [1] }],
+    ] as const)('writes only what was changed in the form, over what arrived since (%s)', async (_n, type, changed) => {
+      const opened = makeProject({ id: 'p1', name: 'Opened', finishDate: '2026-01-31', workDays: [1, 2] });
+      const newer = { id: 'p1', name: 'Newer', finishDate: '2026-02-28', workDays: [3, 4] };
+      seedData({ projects: [opened], releases: [] });
+      const { result } = renderProjectsHook();
+      await waitFor(() => { expect(result.current.data.projects.length).toBe(1); });
+      act(() => { result.current.startEditProject(opened); });
+      act(() => { result.current.updateData({ projects: [newer], releases: [] }); });
+      act(() => { type(result.current); });
+      act(() => { result.current.updateProject(); });
+      expect(JSON.parse(localStorage.getItem('ganttAppData')!).projects).toEqual([{ ...newer, ...changed }]);
     });
 
     it('removes finish date when cleared (sets undefined)', async () => {

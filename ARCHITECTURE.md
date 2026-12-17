@@ -10,8 +10,8 @@ This document describes the technical architecture of GanttApp, a browser-based 
 | UI Library | React | 19 |
 | Language | TypeScript | 6.0.3 |
 | Bundler | Turbopack (default in Next.js 16) | - |
-| Storage (default) | Browser localStorage | - |
-| Storage (optional) | Firebase Firestore | 12.12.1 (exact-pinned) |
+| Storage (signed out) | Browser localStorage | - |
+| Storage (signed in) | Firebase Firestore | 12.12.1 (exact-pinned) |
 | Auth (optional) | Firebase Auth (Google/Microsoft SSO) | 12.12.1 (exact-pinned) |
 | Chart Export | html2canvas | 1.4.1 |
 | Testing | Vitest + React Testing Library | 4.1.5 |
@@ -37,11 +37,29 @@ GanttApp/
 ├── src/
 │   ├── context/
 │   │   ├── AppDataContext.tsx  # Global state provider + storage sync
-│   │   ├── AuthContext.tsx     # Firebase Auth provider (v11.0)
-│   │   ├── StorageContext.tsx  # Storage mode switching (v10.0/v11.0)
+│   │   ├── AuthContext.tsx     # Feeds auth reports to the account session; bounds a restore (v0.40.0)
+│   │   ├── StorageContext.tsx  # The storage the session chose, for React (v0.40.0)
+│   │   ├── reloadDriver.ts     # The one driver of every reload of the account (v0.40.0)
+│   │   ├── claimReload.ts      # The pieces of a reload that need no React (v0.39.3)
 │   │   └── ThemeContext.tsx    # Dark mode theme provider
 │   │
 │   ├── features/              # Feature-based modules
+│   │   ├── account/                   # Signing in, signing out and moving projects (v0.40.0)
+│   │   │   ├── components/            # Chip, dialogs, notices; AccountSurfaces mounts the dialogs
+│   │   │   └── lib/
+│   │   │       ├── boot.ts            # Once per browser: records what older releases left
+│   │   │       ├── controller.ts      # The session: every way it begins and ends
+│   │   │       ├── sessionStore.ts    # Its state, outside React
+│   │   │       ├── storageHolder.ts   # The current storage service
+│   │   │       ├── terms.ts           # The Terms check and the acceptance record
+│   │   │       ├── phase.ts           # At each settle: finish earlier moves, list candidates; the move
+│   │   │       ├── move.ts            # One project into the account, stage by stage
+│   │   │       ├── candidates.ts      # What is offered, and what is recognised
+│   │   │       ├── records.ts         # Upload records and tombstones
+│   │   │       ├── holds.ts           # Unsent changes kept for their account
+│   │   │       ├── browserStore.ts    # This browser's stored projects, edited beside the page
+│   │   │       ├── locks.ts           # Web Locks between tabs
+│   │   │       └── words.ts           # GanttApp's own account sentences (approved)
 │   │   ├── about/
 │   │   │   └── AboutTab.tsx
 │   │   ├── changelog/
@@ -75,7 +93,8 @@ GanttApp/
 │   │       └── ExportProjectsSection.tsx # Settings export-projects picker (v19.0)
 │   │
 │   ├── lib/
-│   │   └── firebase.ts               # Conditional Firebase init (v11.0)
+│   │   ├── firebase.ts               # Conditional Firebase init (v11.0); replaceFirestore (v0.40.0)
+│   │   └── spert-account.ts          # The suite's account module: words and names, vendored byte for byte (v0.40.0)
 │   │
 │   ├── shared/
 │   │   ├── components/
@@ -105,6 +124,8 @@ GanttApp/
 │   │   │   ├── local-gantt-storage-service.ts # LocalGanttStorageService
 │   │   │   ├── firestore-gantt-storage-service.ts # Cloud service (v11.0)
 │   │   │   ├── firestore-save-executor.ts   # Extracted diff-based save logic (v11.1)
+│   │   │   ├── unsent-changes.ts            # What the page holds that has not reached the account (v0.40.0)
+│   │   │   ├── save-notice.ts               # The last failed save, for the notice (v0.40.0)
 │   │   │   └── firestore-sharing.ts         # Membership + invitation calls (v11.1/v18.0.0)
 │   │   ├── types/
 │   │   │   ├── models.ts      # Core data models (Project, Release, etc.)
@@ -119,6 +140,8 @@ GanttApp/
 │   │       ├── export.ts      # JSON export/import + Smart Import logic (v0.24.0)
 │   │       ├── cloud-load-guards.ts # Shape checks on project data read from the cloud (v0.29.10)
 │   │       ├── firestore-converters.ts # Flat AppData ↔ Firestore translation (v11.0)
+│   │       ├── page-settings.ts # Every saved setting once: initial values, loads, saves (v0.40.0)
+│   │       ├── canonical.ts   # Values compared with their keys sorted (v0.40.0)
 │   │       ├── modalSurface.ts # Marks modal overlays; page shortcuts wait while one is open (v0.30.0)
 │   │       ├── snapshots.ts   # validateSnapshot + getSnapshotsForProject
 │   │       ├── storage.ts     # localStorage wrapper with validation
@@ -149,16 +172,39 @@ GanttApp/
 └── package.json
 ```
 
-## Provider Hierarchy (v11.0)
+## Provider Hierarchy (v11.0, account session v0.40.0)
 
 ```
 AuthProvider > StorageProvider > ThemeProvider > AppDataProvider
 ```
 
-- **AuthProvider** (outermost): Wraps `onAuthStateChanged`. No dependencies on other providers.
-- **StorageProvider**: Uses `useAuth()` for cloud mode switching and session restoration. Provides `storage`, `mode`, `switchMode()`, `isSwitching`, `switchError`.
+- **AuthProvider** (outermost): passes every auth report to `src/features/account/lib/controller.ts`, and provides `status` (`restoring`, `signedOut`, `signedIn`) and `user`.
+- **StorageProvider**: provides `storage` and `mode`, as the account session set them. Nothing in React chooses the storage.
 - **ThemeProvider**: Dark mode theme, independent of storage.
-- **AppDataProvider** (innermost): Uses `useStorage()` for all data load/save. Has `[storage]` in its load `useEffect` dependency array — switching the storage instance automatically triggers data reload.
+- **AppDataProvider** (innermost): Uses `useStorage()` for all data load/save. Has `[storage]` in its load `useEffect` dependency array — switching the storage instance automatically triggers data reload. It registers with `src/features/account/lib/pageBridge.ts` what the session asks of the page: commit a focused field, empty memory, reload.
+
+## The Account Session (v0.40.0)
+
+**Signing in means the account.** Signed in, the page shows and saves the account's projects; signed out, this browser's. There is no storage mode, no upload at a sign-in and no download at a sign-out. The suite's account contract, in its documents repository, is the specification; this section says where GanttApp keeps it.
+
+- **The session runs outside React** (`controller.ts`), so the order of each step is the order of the code. Auth reports are handled one at a time. A generation number is raised when a session ends, and checked after every await.
+- **A page with the hint** (`ganttapp_acct:hint`: a session lived here) starts `restoring` and shows neither place's projects. After 8 s it offers Try again and Continue without signing in.
+- **Becoming signed in** over this browser's projects: commit the focused field while this browser is still where the page saves; close the write target and empty memory; go to Projects; then the cloud service becomes the storage, and loads. A change that arrives while the write target is closed is dropped.
+- **Ending a session**: by choice (with a flush of up to 5 s and a question if something is unsent), because the Terms changed, elsewhere (another tab, a revoked session), or by a change of person. All share `endAccountSession`, which disposes the service, replaces the Firestore instance and resets memory. ⚠️ `signOut()` is the **last** step: Firebase calls the auth listener with `null` before `signOut` resolves.
+- **No step changes or removes `ganttAppData` or `ganttAppSnapshots`.** Until v0.39.2 a sign-out could delete them.
+- **Unsent changes** can be kept as *holds*: whole projects, from the page's memory, under the account's uid. The next sign-in offers each as a new project.
+- **The account cannot be reached**: the page says so and tries again every 15 s and on `online`. It never shows an empty list instead; every account read that the SDK answered from its cache is refused.
+
+### Moving a project into the account
+
+Only from the move dialog, only what is ticked, and always as a **new** project: its id is minted here and recorded before anything is written, so a retry never makes a second copy.
+
+1. The account's Web Lock; every save of the page is held (`beginMove`), and a reload or an import under way ends first.
+2. The project document alone (its children's rules read it); its releases, at most 450 to a batch; its snapshots, at most 20 and 4 MiB; its colour and archive, as one entry merged into the settings. No other setting is ever written by a move.
+3. After each batch the record says how far it got. The next visit goes on from there and writes nothing twice.
+4. At the result screen's Close, the copy here goes only once the server has shown the account's project, and only if it still is exactly what was sent. "Keep a copy" keeps it, marked.
+
+A tombstone of what was sent (`ganttapp_acct:sent:{uid}`) keeps a copy that an older tab brings back from being offered again.
 
 ## Data Flow
 
@@ -168,7 +214,7 @@ AuthProvider > StorageProvider > ThemeProvider > AppDataProvider
 │                                                                            │
 │  ┌──────────────────┐         ┌──────────────────────────┐                │
 │  │   localStorage    │         │   Firebase Firestore      │               │
-│  │  (default mode)   │◄───┐   │   (cloud mode, optional)  │◄──┐          │
+│  │   (signed out)    │◄───┐   │       (signed in)         │◄──┐          │
 │  └──────────────────┘    │   └──────────────────────────┘   │          │
 │                           │                                   │          │
 │  ┌────────────────────────┴───────────────────────────────────┴──────┐  │
@@ -345,8 +391,9 @@ interface AppData {
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │  GanttStorageService (app logic)                              │
-│  loadAppData, readAppData, saveAppData,                      │
+│  loadAppData, saveAppData,                                   │
 │  loadSnapshots, loadSnapshotsStrict, saveSnapshots,          │
+│  changeSnapshots,                                            │
 │  addSnapshot, deleteSnapshot, deleteSnapshotsForProject      │
 │  cancelPendingSaves, canWrite, setAsideLoad (cloud only)     │
 ├──────────────────────────────────────────────────────────────┤
@@ -366,6 +413,7 @@ Extends `GanttStorageService` with cloud-specific methods:
 interface CloudGanttStorageService extends GanttStorageService {
   subscribeToProject(projectId, callback): () => void;
   removeCollaborator(projectId, targetUid): Promise<void>;   // renamed from removeProjectMember in v18.0.0 (D3)
+  leaveProject(projectId): Promise<void>;                    // v0.38.3
   getProjectMembers(projectId): Promise<{ uid, role, email? }[]>;
   listPendingInvites(projectId): Promise<PendingInvite[]>;   // v18.0.0
   revokeInvite(tokenId): Promise<void>;                      // v18.0.0
@@ -374,21 +422,32 @@ interface CloudGanttStorageService extends GanttStorageService {
   cancelPendingSaves(): void;                                // v16.6 (A3) — discard, do not flush
   dispose(): void;
   setAsideLoad(loaded: AppData): void;                       // v0.29.0 — a load AppDataContext did not apply
+  // v0.40.0: for a reload, a sign-out and a move
+  whenSettled(onRefused?): Promise<boolean>; isSettled(): boolean;
+  flush(boundMs): Promise<void>; hasUnsent(): boolean; unsentChanges(): UnsentChanges;
+  stageHeld(data | null): void; setUnloadCommit(commit | null): void;
+  beginMove(boundMs): Promise<void>; endMove(moved): void; finishMove(): void; noteApplied(loaded): void;
+  beginImport(): (() => void) | null;
+  onSaveLanded(cb): () => void; onServerReachable(cb): () => void;
+  accountRows(): AccountRows | null; takeNextOrder(): number; withoutGone(data): AppData;
 }
 ```
 
 Key behaviors:
-- **Write debouncing**: `DEBOUNCE_MS` (200 ms since v0.27.0, reduced from 500 ms) `setTimeout` with coalescing. Every save goes through it: `saveAppDataImmediate` has no production caller. The exceptions run the pending save at once: the `beforeunload` and `pagehide` handlers, and the snapshot wait below when the pending save holds a project's first save.
-- **Diff-based saves**: In-memory `lastSavedState` cache — only writes changed data: new project documents in a batch committed first, then everything else in one transaction (v0.36.1; a batch before).
+- **One save at a time** (v0.40.0, `executeSave`): newer data waits in the queue while a save is in flight and goes when it is answered, and a failed save's data goes back only if nothing newer is queued. Before, two saves could be in flight; Firestore ran the older transaction again after the newer one had landed, and the account ended on the older edit. A page close is the exception: the queue goes at once, beside a save in flight, and again if the page lives on.
+- **Write debouncing**: `DEBOUNCE_MS` (200 ms since v0.27.0, reduced from 500 ms) `setTimeout` with coalescing. The queue goes at once at `beforeunload` and `pagehide`, at a flush, before a move, and for the snapshot wait below when it holds a project's first save.
+- **Diff-based saves**: In-memory `lastSavedState` cache — only writes changed data, compared with map keys sorted (v0.40.0): new project documents in a batch committed first, then everything else in one transaction (v0.36.1; a batch before).
 - **A save never writes members, owner, origin or creation date of an existing project** (v0.36.1, `firestore-save-executor.ts`): it updates only the fields it changed (`projectUpdateFields`: name, finish date, order, work week and legend labels, removed with `deleteField()` when cleared, `schemaVersion`, `updatedAt`) and the change log, built from the transaction's own read and capped at 50. All reads come first; if a project document changes on the server after the transaction read it, Firestore aborts the attempt and runs it again on a fresh read. Before, the save read the document and `set()` all of it back outside a transaction, so a member removed or added meanwhile (by the owner elsewhere, an invitation or the admin tool), or an account id the admin tool had replaced in `_changeLog` or `_originRef`, was undone. An editor's save that met such a change was refused by the rules and failed. No rules change was needed: every field the update writes is in `ganttAppProjectFields()`, and `owner` and `members` are never affected keys.
 - **A project created by a failed save stays created** (v0.36.1): phase 1 reports the projects it committed (`onNewProjectsCommitted`). If phase 2 then fails, the cloud service adds them to `lastSavedState`, so the retry updates them instead of `set()`-ing them again, which dropped any member added in between and reset the change log. The deferred listener still waits for a save that succeeds; a snapshot write under such a project no longer throws `ProjectNotSavedError`, since its document exists. A transaction cannot check first: the rules refuse a read of a project document that does not exist (measured on the emulator).
+- **Settings are written field by field** (v0.40.0): a save writes only the settings that differ from what the account was last known to hold, with `mergeFields`, so a setting another device has changed since is left alone. `src/shared/utils/page-settings.ts` lists every setting once; the page's initial values, a load, a reset and a save are all built from it.
+- **A project deleted elsewhere and then here** (v0.40.0): each project delete is read in the save's transaction, and one that is already gone is skipped. Before, its delete was refused and every later save with it.
 - **Automatic retry** (v0.36.1): a save that fails with a transient code (`unavailable`, `deadline-exceeded`, `aborted`, `resource-exhausted`, `internal`, `unknown`, `cancelled`; see `isRetryableSaveError`) stays queued and is sent again after 2 s, doubling to 30 s, and at once on the browser's `online` event. The SDK's own transaction retries (5 attempts) come first, so an offline save reports its error after a few seconds. A refusal by the rules is not retried on a timer: it stays queued for the next save, flush or unload. The timer stops on `dispose()` and `cancelPendingSaves()`.
-- **No save before a load** (v0.29.0): `lastSavedState` is null until a load succeeds, and nothing is written while it is — a diff against nothing would write every project as new and every setting over the stored ones. `saveAppData` and `saveAppDataImmediate` are refused silently; a failed first load is reported through `onSaveResult`; the four snapshot writes throw `CloudDataNotLoadedError` (`src/shared/storage/cloud-data-not-loaded.ts`), so the action that asked can say it did not happen (and `saveSnapshots` and `addSnapshot` can also throw `ProjectNotSavedError`, below). `canWrite()` (local: always true) tells callers in advance. `setAsideLoad(loaded)` restores the baseline from before a load that `AppDataContext` did not apply (its empty-result guard, or a newer load or storage swap); it is called in the same continuation as that decision. `readAppData()` returns the same data as `loadAppData()` without adopting it: the download of every project reads through it, and leaves the baseline, the load that may be set aside and the failed-load report as they were.
-- **No replace after an incomplete load** (v0.29.3): a merge import and a copy load every snapshot and then replace them all with `saveSnapshots`, which deletes every snapshot it is not given, so they load through `loadSnapshotsStrict()`. It rejects with `SnapshotsNotLoadedError` (`src/shared/storage/snapshots-not-loaded.ts`), and never returns part of the list, when a read fails (a document the converter cannot read included), when the member list or a project's snapshots are answered from the cache (offline, the SDK answers `getDocs` from it with no error), or when the signed-in user changes during the reads. The import checks `canWrite()` first, then stops before anything changes; the copy keeps the project and its releases and copies no snapshots. `loadSnapshots()` is unchanged for every other caller: an empty list for a failed read or a user change, and the cached list offline. Local: `loadSnapshotsStrict()` is `loadSnapshots()`.
+- **No save before a load** (v0.29.0): `lastSavedState` is null until a load succeeds, and nothing is written while it is — a diff against nothing would write every project as new and every setting over the stored ones. `saveAppData` and `saveAppDataImmediate` are refused silently; a failed first load is reported through `onSaveResult`; the four snapshot writes throw `CloudDataNotLoadedError` (`src/shared/storage/cloud-data-not-loaded.ts`), so the action that asked can say it did not happen (and `saveSnapshots` and `addSnapshot` can also throw `ProjectNotSavedError`, below). `canWrite()` (local: always true) tells callers in advance. `setAsideLoad(loaded)` restores the baseline from before a load that `AppDataContext` did not apply (its empty-result guard, or a newer load or storage swap); it is called in the same continuation as that decision.
+- **No write after an incomplete load** (v0.29.3; v0.40.0): `saveSnapshots` deletes every snapshot it is not given, so only a replace-all import uses it. A merge and a copy write just their own snapshots with `changeSnapshots`. Both still read through `loadSnapshotsStrict()`, for the limits and the conflicts. It rejects with `SnapshotsNotLoadedError` (`src/shared/storage/snapshots-not-loaded.ts`), and never returns part of the list, when a read fails (a document the converter cannot read included), when the member list or a project's snapshots are answered from the cache (offline, the SDK answers `getDocs` from it with no error), or when the signed-in user changes during the reads. The import checks `canWrite()` first, then stops before anything changes; the copy keeps the project and its releases and copies no snapshots. `loadSnapshots()` is unchanged for every other caller: an empty list for a failed read or a user change, and the cached list offline. Local: `loadSnapshotsStrict()` is `loadSnapshots()`.
 - **Saves follow the load** (v0.29.0): `AppDataContext` keeps `loadedFromRef`, the storage whose load produced the data on screen, and sends saves, `updateData` and cloud listeners only there. A storage swap therefore writes nothing to the new storage before its load applies.
-- **beforeunload handler**: Flushes pending writes on tab close. Removed on `dispose()`.
+- **At a page close** (`beforeunload`, `pagehide`): a focused field's draft is committed, then the queue, or what a reload holds, is sent. A best effort: the browser may not wait.
 - **Real-time sync**: `subscribeToProject()` returns an unsubscribe: it stops the project's `onSnapshot` listener, or cancels a deferred one and stops it if it has started. Echo prevention via `snapshot.metadata.hasPendingWrites` in `AppDataContext`.
-- **Saves in flight** (v0.29.1): every save is registered from the turn that captures its data until it settles. Two can be in flight at once (`executeSave` does not serialise). The four guards below read this registry.
+- **Saves in flight** (v0.29.1): every save is registered from the turn that captures its data until it settles. The four guards below read this registry.
 - **No listener before the project is confirmed** (v0.29.1): a listener opens only on a project the baseline holds. A project added, copied or imported here is not in the cloud yet, and the rules refuse a listen on it (they read its document), which used to evict it from the screen. Its listener waits for the save that writes it, and starts once that whole save is acknowledged; a save that is dropped or fails starts nothing, and `dispose()` drops what is waiting.
 - **Snapshot writes wait for their project's first save** (v0.29.1): `saveSnapshots` and `addSnapshot` wait while a project they write under is awaiting its first save (not in the baseline, and in the pending save or one in flight): until no save is in flight, then they run the pending save at once (at most once per call), and wait again. If the project is still not in the baseline they throw `ProjectNotSavedError` (`src/shared/storage/cloud-not-saved.ts`), before anything of theirs is sent. Deletes do not wait.
 - **The viewer guard** (v0.29.1, `firestore-save-executor.ts`): a save writes nothing under a project this user may only view: no update of its document (content or order) and no release set or delete, which the rules refuse and which, queued again, used to fail every later save. The role is read from the live document only for a project the user does not own. A project delete is never skipped. A skipped change of the viewer's own (a content field, or a release that differs from both the baseline and what the listener last delivered) is reported through `onSaveResult` as *"You can only view this project, so your change was not saved."*; the owner's changes, which the app's echo sends back, are not. The skipped values go into the baseline, so the edit stays on screen until a reload or a remote change replaces it, and no later save retries it.
@@ -401,13 +460,15 @@ Key behaviors:
 | `ganttAppData` | AppData (live) | Current projects, releases, settings |
 | `ganttAppSnapshots` | Snapshot[] | All historical snapshots across projects |
 | `gantt-theme` | Theme preference | Light/dark/system |
-| `ganttapp-storage-mode` | `"local"` or `"cloud"` | Storage mode preference (v11.0) |
+| `ganttapp-storage-mode` | `"local"` or `"cloud"` | Written by releases before v0.40.0. Read once, by the boot, and kept for a tab still running one |
 | `spert_firstRun_seen` | `"true"` | First-run banner dismissed (v13.0) |
 | `spert_tos_accepted_version` | ToS version string | Locally cached ToS acceptance (v13.0) |
-| `spert_tos_write_pending` | `"true"` | Firestore ToS write owed after auth (v13.0) |
+| `spert_tos_write_pending` | `"true"` | Retired in v0.40.0; removed at the second visit |
 | `ganttapp-suppress-local-warning` | `"true"` | Suppress the local-storage warning banner (v13.7) |
 
-All eight live keys are listed. `ganttapp_pending_invite_token` is **sessionStorage**, not
+The account session's own keys all start with `ganttapp_acct:` (`src/features/account/lib/keys.ts`): `boot`, `oldMode`, `hint`, `tosPending`, `movedLine`, and per account `upload:{uid}:{browserId}`, `sent:{uid}`, `unsent:{uid}:{id}`, `dismissed:{uid}` and `lease:{uid}:{browserId}`. `unreadable:{key}:{time}` holds the exact bytes of a stored value this release could not read, set aside before anything is written over it. None is inside `ganttAppData`, because a tab running an older release rewrites that whole value at every edit.
+
+`ganttapp_pending_invite_token` is **sessionStorage**, not
 localStorage, and is deliberately absent from this table.
 
 ### Firestore Structure (Cloud Mode)
@@ -434,23 +495,18 @@ Defined in `spert-landing-page/firestore.rules` — this repo keeps no copy. See
 
 ### Key Firestore Patterns
 
-- **2-phase batch commit:** Parent project documents must be committed before subcollection documents because security rules use `get()` on the parent. See `StorageContext.switchMode()` (3 phases) and `executeSave()` (2 phases: a batch for new projects, then one transaction).
+- **2-phase batch commit:** Parent project documents must be committed before subcollection documents because security rules use `get()` on the parent. See `executeSave()` (2 phases: a batch for new projects, then one transaction) and `src/features/account/lib/move.ts`.
 - **Conditional spread for optional fields:** Firestore rejects explicit `undefined` — use `...(value && { field: value })` in converters.
 - **Memory cache:** Uses `memoryLocalCache()` (not persistent) to avoid stale security rule cache in IndexedDB.
-- **Nothing per-user goes on a project.** A person's own choices about a project, such as `projectPrefs` (tile colour, archived), live in `AppData`: inside `ganttAppData` in local mode, and in that person's `ganttapp_settings/{uid}` in cloud mode, keyed by project id. They never go on the project document, a release or a snapshot, so no other member sees them, and any member, viewers included, can set them: the project-write checks that stop a viewer do not reach the settings write. An archive hides a project from that person's Projects tab and pickers only; the Show archived count, every count that decides an upload or a prompt, name checks and import conflicts read the whole of `data.projects`, never the shown list; only a tile's position and the Move message count the shown list. The settings write is a full `set`, so an empty map can replace a full one, and two open tabs or devices are last-write-wins for this field, as for every other setting. Uploading local projects overwrites that document too, so `switchToCloudMode` reads it first and writes the cloud's entries, with each uploaded project's replaced by exactly what the local project says, so an uploaded project with no local entry has none. A failed read stops the upload.
+- **Nothing per-user goes on a project.** A person's own choices about a project, such as `projectPrefs` (tile colour, archived), live in `AppData`: inside `ganttAppData` in local mode, and in that person's `ganttapp_settings/{uid}` in cloud mode, keyed by project id. They never go on the project document, a release or a snapshot, so no other member sees them, and any member, viewers included, can set them: the project-write checks that stop a viewer do not reach the settings write. An archive hides a project from that person's Projects tab and pickers only; the Show archived count, every count that decides an upload or a prompt, name checks and import conflicts read the whole of `data.projects`, never the shown list; only a tile's position and the Move message count the shown list. Since v0.40.0 a save writes only the entries that changed, one field each, so two devices that change different projects' entries both keep theirs.
 
-### Sign-Out Cleanup Sequence (v16.6, extended v0.27.0)
+### Reloads of the Account (v0.40.0)
 
-`StorageContext.performSignOutWithCleanup` runs these steps synchronously (1–7) before the one async step (8). All steps are individually idempotent so the externally-revoked path (`onAuthStateChanged(null) → runSignOutCleanup` — v0.27.0) and a concurrent user-initiated sign-out can both invoke this safely.
+A claimed invitation, a finished move and a resumed one change the account's list, so the page reads it again. One driver (`src/context/reloadDriver.ts`) runs them all:
 
-1. `cancelPendingSaves` on the cloud service (discard, don't flush) — cloud mode only.
-2. `runAppDataReset()` — clears in-memory AppData state; sets `isResettingRef` to suppress the save effect.
-3. `dispose()` on the cloud service — cloud mode only. `dispose()` has an `if (this.disposed) return` guard so double-dispose is a no-op.
-4. **(v0.27.0, F1/F3/E2-gap)** `clearLocalProjectData()` — cloud mode ONLY. Removes `ganttAppData` and `ganttAppSnapshots` from `localStorage`. Closes the cross-user data leak where `switchToCloudMode` would otherwise read stale localStorage on the next user's sign-in and upload the previous user's data into the new user's Firestore account. **Must NOT be called in local mode** — destroys the user's only data copy.
-5. Reset `STORAGE_MODE_KEY` to `'local'`.
-6. `setStorage(new LocalGanttStorageService())` — triggers the `[storage]` load effect in `AppDataContext`.
-7. Clear stale transition state (isSwitching, switchError, saveError, uploadResult, needsUploadPrompt); remove the v16.5 dead localStorage key.
-8. `firebaseSignOut(auth)` — the only async step.
+1. Wait until the service is settled: nothing queued or in flight, no move, Leave or import. No time limit. Until v0.39.3 this gave up after 10 s, and the shared project stayed hidden until the next visit.
+2. Read **in place**: the page is not taken away, so an open form and the focus survive. Changes made meanwhile are kept aside and made again on the load; a focused field keeps its draft.
+3. A failed read is tried again once after 2 s, then only on a sign that the account answers (`online`, a save that lands, a listener's delivery). Never by the clock alone.
 
 ### Real-Time Subscription Sentinel (v0.27.0, I1)
 
@@ -467,7 +523,7 @@ App-scoped `CustomEvent` dispatched **only** by `FirestoreGanttStorageServiceImp
 
 1. Prunes the revoked project from `lastSavedState` and `pendingData` **before** dispatching — otherwise the next `executeFirestoreSave` diff treats the project as "removed" and deletes it, which the rules refuse (a non-owner's delete, or a delete of a missing document); queued again, every later save failed.
 2. Records the prune on every save in flight (v0.29.1). Such a save captured its data before the prune: its acknowledgement installs its result without the pruned project, and if it fails, its data is queued again without it. Before v0.29.1 an acknowledgement landing after the prune put the project back in the baseline, and the next save's refused delete failed every later save.
-3. Dispatches `new CustomEvent('ganttapp:project-revoked', { detail: { projectId } })`.
+3. Dispatches `new CustomEvent('ganttapp:project-revoked', { detail: { projectId, lost } })`. `lost` (v0.40.0): this page had unsent changes to it, and the person did not leave it by choice; a notice then says that some changes were not saved.
 
 The same path runs for a project deleted elsewhere: its listener is refused the same way. In emulator tests (v0.29.1) an open listener was not refused by the revoke or the deletion itself, only at the next re-subscription (any add, copy, import or delete) or the next change pushed to its releases; production may differ.
 
@@ -475,7 +531,7 @@ Handlers:
 - `AppDataContext` listens (gated on `storage.mode === 'cloud'`) and removes the project and its releases from in-memory state.
 - `useSnapshots` listens (ungated — driver is sole dispatcher; ungated keeps the hook free of `useStorage` dependency cascade) and removes snapshots for the project.
 
-Known limitation: a save in flight that writes to the revoked project fails once with permission-denied; its data is queued again without the project, and the next save succeeds. The error reaches the user through the `onSaveResult` channel, which renders **only** in Settings → Storage as "Cloud sync error: …" (v17.3.2) — a user on any other tab sees nothing.
+Known limitation: a save in flight that writes to the revoked project fails once with permission-denied; its data is queued again without the project, and the next save succeeds. The error shows in a notice at the top of every page, "Cloud sync error: …" (v0.40.0; until then only in Settings), and goes when a save succeeds.
 
 ### Save-Side and Real-Time UID Guards (v0.27.0, I1a)
 
@@ -489,7 +545,7 @@ The driver imports `auth` from `src/lib/firebase` and checks `auth?.currentUser?
 
 ### `useBufferedField` Hook (v0.27.0, A3)
 
-Shared hook in `src/shared/hooks/useBufferedField.ts` for controlled text inputs that write to cloud storage. Commits on **blur, Enter, or unmount** (if focused AND draft differs from stored value). Escape reverts and clears focus. Refs (kept current via a render-effect, not direct assignment during render — `react-hooks/refs`) hold the latest values for the unmount-cleanup, which has empty deps to avoid re-registering on every render.
+Shared hook in `src/shared/hooks/useBufferedField.ts` for controlled text inputs that write to cloud storage. Commits on **blur, Enter, or unmount**, and only what the person changed (v0.40.0): a field focused but not edited takes a newer value that arrived meanwhile when it is left, instead of writing its old one back. Escape reverts and clears focus. Refs (kept current via a render-effect, not direct assignment during render — `react-hooks/refs`) hold the latest values for the unmount-cleanup, which has empty deps to avoid re-registering on every render.
 
 In use at:
 - `ChartSettings.tsx` — Prepared By
@@ -575,14 +631,14 @@ File picked → readFileAsText → parseImportedData → detectImportConflicts
                 │                                         │              ▼                       │
                 │                                         │      applyMergeDecisions             │
                 │                                         │      → setApplying(true)             │
-                │                                         │      → loadSnapshots                 │
+                │                                         │      → loadSnapshotsStrict           │
                 │                                         │      → POST-AWAIT GUARD              │
                 │                                         │        (authoritative; catches       │
                 │                                         │         onSnapshot mid-await)        │
                 │                                         │      → applyImportDecisions          │
                 │                                         │        (3-pass slot-preserving)      │
                 │                                         │      → updateData                    │
-                │                                         │      → onReplaceSnapshots            │
+                │                                         │      → onChangeSnapshots (its own)   │
                 │                                         │      → replacedIdMap → rebind sel    │
                 │                                         │      → showBanner(success)           │
                 │                                         │                                      │
@@ -590,6 +646,8 @@ File picked → readFileAsText → parseImportedData → detectImportConflicts
                             showBanner({ kind: 'success' | 'error' })
                             (role="status" / role="alert", explicit dismiss, no auto-fade)
 ```
+
+An apply runs between `beginImport()` and its `end()` (v0.40.0): a move and a reload of the account wait for it, and it cannot begin while one runs. What it merges into is the page's data after the last await, not the data it was clicked over.
 
 State machine has three permitted transitions: `showPreview`, `showBanner`, `clearImportFlow`. Banner dismiss uses the raw setter directly (not a flow transition). `importPreview` and `importBanner` are mutually exclusive. During apply: Confirm, Replace-All, Cancel, mode selector, toolbar Import label + input are all disabled.
 
@@ -720,7 +778,8 @@ Any editor of a shared project can write its documents, so the cloud read path d
 ```
 index.tsx (AppContent)
 ├── Tabs (navigation: Projects | Releases | Gantt Chart | Settings | About)
-├── App-wide notices, below the tabs (v0.32.0): InvitationBanner · FirstRunBanner · LocalStorageWarningBanner · CloudLoadNoticeBanner
+├── App-wide notices, below the tabs (v0.32.0; `AppNotices.tsx`): invitation · first run · how the session ended · local-storage caution · moved projects · projects to move · set-aside cloud data · failed save
+├── AccountSurfaces (the Account dialog and the move dialog; also on the 404 page, v0.40.0)
 ├── ProjectsTab (heading row + toolbar: Export All · Import · Load Sample · New Project; v0.30.0; Export All disabled, not hidden, with no projects, v0.32.0)
 │   ├── useProjects (CRUD hook + cascade snapshot delete)
 │   ├── ProjectTile (one per project, in a grid of up to three columns, v0.30.0)
@@ -737,8 +796,6 @@ index.tsx (AppContent)
 │   ├── Read-only banner (snapshot view)
 │   └── ChartSettings (display/color/toggle options)
 ├── SettingsTab (v11.0, sections since v11.3/v13.7/v15.0/v16.2/v19.0)
-│   ├── StorageSection (Local/Cloud radio + sign-in/sign-out; absorbed the
-│   │   separate Account section, which was removed as its own component in v11.3)
 │   ├── WorkWeekSection (v15.0)
 │   ├── DefaultLegendLabelsSection (v16.2)
 │   ├── ExportAttributionSection (v11.1)
@@ -751,8 +808,8 @@ index.tsx (AppContent)
 ### State Management Pattern
 
 1. **Global State**: `AppDataContext` provides data and updaters
-2. **Auth State**: `AuthContext` provides user, sign-in/out methods (v11.0)
-3. **Storage State**: `StorageContext` provides storage service, mode, switchMode (v10.0/v11.0)
+2. **Auth State**: `AuthContext` provides the session's status and user; signing in and out are `src/features/account/lib/controller.ts` (v0.40.0)
+3. **Storage State**: `StorageContext` provides the storage service and its mode (v0.40.0: the session chooses it)
 4. **Feature Hooks**: `useProjects`, `useReleases`, `useSnapshots` encapsulate CRUD logic
 5. **Editing Hook**: `useChartEditing` manages inline edit state for names, dates, labels
 6. **Effective Props**: `useEffectiveChartProps` resolves snapshot vs live data for chart rendering
@@ -803,7 +860,8 @@ The GanttChart component renders an SVG with:
 - **Hook Tests**: Custom hooks with renderHook (useProjects, useReleases, useChartEditing, useSnapshots)
 - **Component Tests**: UI components with React Testing Library
 - **Storage Tests**: StorageDriver and GanttStorageService implementations (mocked Firestore)
-- **Context Tests**: AuthContext, StorageContext, AppDataContext providers
+- **Context Tests**: AppDataContext and its reloads
+- **Account Tests**: whole pages over an in-memory Firestore and Auth (`src/test/account/fakeCloud.ts`), from the chip to every stored byte; what older releases left in a browser is captured from those releases' own code
 - **Suite size:** run `npx vitest run` for the current test and test-file counts. A number written here goes stale within a release and nothing checks it
 
 ## Build & Deployment
@@ -827,7 +885,7 @@ Two measurement instruments are deliberately **not** gate steps: `npm run cc`
 
 ## Key Design Decisions
 
-1. **localStorage default, cloud optional** - User owns their data by default; cloud is opt-in for sharing and multi-device access (v11.0)
+1. **Signed out means this browser, signed in means the account** - no separate storage setting, and neither place is ever copied into the other except by a move the person chose (v0.40.0)
 2. **Two-layer storage abstraction** - Driver (raw I/O) + Service (app logic) allows different backends to share sanitization/validation code (v10.0)
 3. **Pages Router over App Router** - Simpler, well-tested, no RSC overhead
 4. **Inline SVG over chart library** - Full control, smaller bundle
@@ -835,5 +893,5 @@ Two measurement instruments are deliberately **not** gate steps: `npm run cc`
 6. **Defense-in-depth** - Validate on input, sanitize on load, whitelist settings
 7. **Separate snapshot storage** - Isolates historical data from live data, prevents corruption risk
 8. **Effective props pattern** - Chart component is data-source agnostic (live vs snapshot)
-9. **Provider hierarchy** - AuthProvider outermost (no deps), StorageProvider uses auth, AppDataProvider uses storage — switching storage instance auto-reloads data (v11.0)
+9. **Provider hierarchy** - AuthProvider outermost (no deps), StorageProvider uses auth, AppDataProvider uses storage — switching storage instance auto-reloads data (v11.0). The session that does the switching is outside React (v0.40.0)
 10. **Write-echo prevention** - Uses Firestore's `hasPendingWrites` flag for deterministic echo prevention, not time-based (v11.0)

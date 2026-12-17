@@ -5,7 +5,7 @@
 // A page for the account tests (v0.40.0): the real providers, page data, session and dialogs over the in-memory cloud.
 // The test file mocks firebase/firestore, firebase/auth and lib/firebase with `cloud`, because vi.mock is per file.
 
-import { useLayoutEffect, type ReactNode } from 'react';
+import { useLayoutEffect, type ComponentType, type ReactNode } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { expect } from 'vitest';
 import { FullWrapper } from '../FullWrapper';
@@ -52,6 +52,15 @@ export async function open(extra?: ReactNode, { report = true }: { report?: bool
   newPage();
   render(<FullWrapper><Page /><AccountSurfaces />{extra}</FullWrapper>);
   if (report) await act(async () => { cloud.report(cloud.auth.currentUser); });
+  await settle(5);
+}
+
+/** The same, with one of the app's own pages in place of the bare list. */
+export async function openPage(Home: ComponentType, opts: { report?: boolean } = {}) {
+  cleanup();
+  newPage();
+  render(<FullWrapper><Page /><Home /></FullWrapper>);
+  if (opts.report !== false) await act(async () => { cloud.report(cloud.auth.currentUser); });
   await settle(5);
 }
 

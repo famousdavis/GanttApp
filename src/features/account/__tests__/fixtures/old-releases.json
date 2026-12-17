@@ -1,0 +1,193 @@
+[
+ {
+  "releases": [
+   "v0.39.3",
+   "v0.39.2",
+   "v0.39.1"
+  ],
+  "state": "signed-out local",
+  "local": {
+   "ganttAppData": "{\"projects\":[{\"id\":\"p1\",\"name\":\"Local Plan\",\"finishDate\":\"2027-01-31\",\"workDays\":[1,2,3,4]},{\"id\":\"L1\",\"name\":\"Fresh Plan\"}],\"releases\":[{\"id\":\"r1\",\"projectId\":\"p1\",\"name\":\"Release r1\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\",\"status\":\"complete\"},{\"id\":\"r2\",\"projectId\":\"p1\",\"name\":\"Release r2\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\",\"mostLikelyFinishDate\":\"2026-06-10\"},{\"id\":\"r3\",\"projectId\":\"L1\",\"name\":\"Release r3\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\"}],\"projectPrefs\":{\"p1\":{\"color\":\"teal\"},\"L1\":{\"archived\":true}},\"legendLabels\":{\"solidBar\":\"Local Solid\"},\"chartDisplaySettings\":{\"releaseNameFontSize\":\"16\",\"dateLabelFontSize\":\"13\",\"dateLabelColor\":\"#666\",\"verticalLineWidth\":\"2\",\"barHeight\":\"30\",\"rowSpacing\":\"25\"},\"preparedBy\":\"Local Person\",\"showPreparedBy\":false,\"showTodayLine\":true,\"showFinishDateLine\":true,\"showMostLikelyLine\":false,\"showMonths\":false,\"globalWorkDays\":[1,2,3,4,5,6]}",
+   "ganttAppSnapshots": "[{\"id\":\"s1\",\"projectId\":\"p1\",\"name\":\"Snap s1\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"releases\":[{\"id\":\"r1\",\"projectId\":\"p1\",\"name\":\"Release r1\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\"}]}]",
+   "ganttapp-storage-mode": "local"
+  },
+  "session": {}
+ },
+ {
+  "releases": [
+   "v0.39.3",
+   "v0.39.2",
+   "v0.39.1"
+  ],
+  "state": "signed-in local",
+  "local": {
+   "ganttAppData": "{\"projects\":[{\"id\":\"p1\",\"name\":\"Local Plan\",\"finishDate\":\"2027-01-31\",\"workDays\":[1,2,3,4]},{\"id\":\"L1\",\"name\":\"Fresh Plan\"}],\"releases\":[{\"id\":\"r1\",\"projectId\":\"p1\",\"name\":\"Release r1\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\",\"status\":\"complete\"},{\"id\":\"r2\",\"projectId\":\"p1\",\"name\":\"Release r2\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\",\"mostLikelyFinishDate\":\"2026-06-10\"},{\"id\":\"r3\",\"projectId\":\"L1\",\"name\":\"Release r3\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\"}],\"projectPrefs\":{\"p1\":{\"color\":\"teal\"},\"L1\":{\"archived\":true}},\"legendLabels\":{\"solidBar\":\"Local Solid\"},\"chartDisplaySettings\":{\"releaseNameFontSize\":\"16\",\"dateLabelFontSize\":\"13\",\"dateLabelColor\":\"#666\",\"verticalLineWidth\":\"2\",\"barHeight\":\"30\",\"rowSpacing\":\"25\"},\"preparedBy\":\"Local Person\",\"showPreparedBy\":false,\"showTodayLine\":true,\"showFinishDateLine\":true,\"showMostLikelyLine\":false,\"showMonths\":false,\"globalWorkDays\":[1,2,3,4,5,6]}",
+   "ganttAppSnapshots": "[{\"id\":\"s1\",\"projectId\":\"p1\",\"name\":\"Snap s1\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"releases\":[{\"id\":\"r1\",\"projectId\":\"p1\",\"name\":\"Release r1\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\"}]}]",
+   "spert_tos_accepted_version": "10-26-2026"
+  },
+  "session": {}
+ },
+ {
+  "releases": [
+   "v0.39.3",
+   "v0.39.2",
+   "v0.39.1"
+  ],
+  "state": "cloud, with a copy kept after an upload",
+  "local": {
+   "ganttAppData": "{\"projects\":[{\"id\":\"p1\",\"name\":\"Local Plan\",\"finishDate\":\"2027-01-31\",\"workDays\":[1,2,3,4]}],\"releases\":[{\"id\":\"r1\",\"projectId\":\"p1\",\"name\":\"Release r1\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\",\"status\":\"complete\"},{\"id\":\"r2\",\"projectId\":\"p1\",\"name\":\"Release r2\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\",\"mostLikelyFinishDate\":\"2026-06-10\"}],\"legendLabels\":{\"solidBar\":\"Local Solid\"},\"showTodayLine\":true,\"showFinishDateLine\":true,\"showMostLikelyLine\":false,\"showMonths\":false,\"preparedBy\":\"Local Person\",\"showPreparedBy\":false,\"chartDisplaySettings\":{\"releaseNameFontSize\":\"16\",\"dateLabelFontSize\":\"13\",\"dateLabelColor\":\"#666\",\"verticalLineWidth\":\"2\",\"barHeight\":\"30\",\"rowSpacing\":\"25\"},\"globalWorkDays\":[1,2,3,4,5,6],\"projectPrefs\":{\"p1\":{\"color\":\"teal\"}}}",
+   "ganttAppSnapshots": "[{\"id\":\"s1\",\"projectId\":\"p1\",\"name\":\"Snap s1\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"releases\":[{\"id\":\"r1\",\"projectId\":\"p1\",\"name\":\"Release r1\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\"}]}]",
+   "ganttapp-storage-mode": "cloud",
+   "spert_tos_accepted_version": "10-26-2026"
+  },
+  "session": {}
+ },
+ {
+  "releases": [
+   "v0.39.3",
+   "v0.39.2",
+   "v0.39.1"
+  ],
+  "state": "cloud, first load pending",
+  "local": {
+   "ganttAppData": "{\"projects\":[],\"releases\":[],\"preparedBy\":\"Local Person\"}",
+   "ganttapp-storage-mode": "cloud",
+   "spert_tos_accepted_version": "10-26-2026"
+  },
+  "session": {}
+ },
+ {
+  "releases": [
+   "v0.39.3",
+   "v0.39.2",
+   "v0.39.1"
+  ],
+  "state": "cloud to local, Keep Local Copy",
+  "local": {
+   "ganttAppData": "{\"projects\":[{\"id\":\"p1\",\"name\":\"Cloud Plan\"}],\"releases\":[{\"id\":\"c1\",\"projectId\":\"p1\",\"name\":\"Cloud Release\",\"startDate\":\"2026-01-01\",\"earlyFinishDate\":\"2026-02-01\",\"lateFinishDate\":\"2026-03-01\"}],\"preparedBy\":\"Cloud Person\"}",
+   "ganttapp-storage-mode": "local",
+   "spert_tos_accepted_version": "10-26-2026"
+  },
+  "session": {}
+ },
+ {
+  "releases": [
+   "v0.39.3",
+   "v0.39.2",
+   "v0.39.1"
+  ],
+  "state": "an invitation landing, signed out",
+  "local": {
+   "ganttAppData": "{\"projects\":[],\"releases\":[],\"chartDisplaySettings\":{\"releaseNameFontSize\":\"16\",\"dateLabelFontSize\":\"13\",\"dateLabelColor\":\"#666\",\"verticalLineWidth\":\"2\",\"barHeight\":\"30\",\"rowSpacing\":\"25\"},\"preparedBy\":\"\",\"showPreparedBy\":false,\"showTodayLine\":true,\"showFinishDateLine\":true,\"showMostLikelyLine\":false,\"showMonths\":false,\"globalWorkDays\":[1,2,3,4,5]}",
+   "ganttapp-storage-mode": "local"
+  },
+  "session": {
+   "ganttapp_pending_invite_token": "tok-123"
+  }
+ },
+ {
+  "releases": [
+   "v0.30.0"
+  ],
+  "state": "signed-out local",
+  "local": {
+   "ganttAppData": "{\"projects\":[{\"id\":\"p1\",\"name\":\"Local Plan\",\"finishDate\":\"2027-01-31\",\"workDays\":[1,2,3,4]},{\"id\":\"L1\",\"name\":\"Fresh Plan\"}],\"releases\":[{\"id\":\"r1\",\"projectId\":\"p1\",\"name\":\"Release r1\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\",\"status\":\"complete\"},{\"id\":\"r2\",\"projectId\":\"p1\",\"name\":\"Release r2\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\",\"mostLikelyFinishDate\":\"2026-06-10\"},{\"id\":\"r3\",\"projectId\":\"L1\",\"name\":\"Release r3\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\"}],\"legendLabels\":{\"solidBar\":\"Local Solid\"},\"chartDisplaySettings\":{\"releaseNameFontSize\":\"16\",\"dateLabelFontSize\":\"13\",\"dateLabelColor\":\"#666\",\"verticalLineWidth\":\"2\",\"barHeight\":\"30\",\"rowSpacing\":\"25\"},\"preparedBy\":\"Local Person\",\"showPreparedBy\":false,\"showTodayLine\":true,\"showFinishDateLine\":true,\"showMostLikelyLine\":false,\"showMonths\":false,\"globalWorkDays\":[1,2,3,4,5,6]}",
+   "ganttAppSnapshots": "[{\"id\":\"s1\",\"projectId\":\"p1\",\"name\":\"Snap s1\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"releases\":[{\"id\":\"r1\",\"projectId\":\"p1\",\"name\":\"Release r1\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\"}]}]",
+   "ganttapp-storage-mode": "local"
+  },
+  "session": {}
+ },
+ {
+  "releases": [
+   "v0.30.0"
+  ],
+  "state": "signed-in local",
+  "local": {
+   "ganttAppData": "{\"projects\":[{\"id\":\"p1\",\"name\":\"Local Plan\",\"finishDate\":\"2027-01-31\",\"workDays\":[1,2,3,4]},{\"id\":\"L1\",\"name\":\"Fresh Plan\"}],\"releases\":[{\"id\":\"r1\",\"projectId\":\"p1\",\"name\":\"Release r1\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\",\"status\":\"complete\"},{\"id\":\"r2\",\"projectId\":\"p1\",\"name\":\"Release r2\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\",\"mostLikelyFinishDate\":\"2026-06-10\"},{\"id\":\"r3\",\"projectId\":\"L1\",\"name\":\"Release r3\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\"}],\"legendLabels\":{\"solidBar\":\"Local Solid\"},\"chartDisplaySettings\":{\"releaseNameFontSize\":\"16\",\"dateLabelFontSize\":\"13\",\"dateLabelColor\":\"#666\",\"verticalLineWidth\":\"2\",\"barHeight\":\"30\",\"rowSpacing\":\"25\"},\"preparedBy\":\"Local Person\",\"showPreparedBy\":false,\"showTodayLine\":true,\"showFinishDateLine\":true,\"showMostLikelyLine\":false,\"showMonths\":false,\"globalWorkDays\":[1,2,3,4,5,6]}",
+   "ganttAppSnapshots": "[{\"id\":\"s1\",\"projectId\":\"p1\",\"name\":\"Snap s1\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"releases\":[{\"id\":\"r1\",\"projectId\":\"p1\",\"name\":\"Release r1\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\"}]}]",
+   "spert_tos_accepted_version": "10-26-2026"
+  },
+  "session": {}
+ },
+ {
+  "releases": [
+   "v0.30.0"
+  ],
+  "state": "old shapes",
+  "local": {
+   "ganttAppData": "{\"projects\":[{\"id\":\"o1\",\"name\":\"Old Plan\"}],\"releases\":[{\"id\":\"r1\",\"projectId\":\"o1\",\"name\":\"Release r1\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\",\"completed\":true},{\"id\":\"r2\",\"projectId\":\"o1\",\"name\":\"Release r2\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\",\"completed\":false,\"hidden\":true}],\"chartDisplaySettings\":{\"releaseNameFontSize\":\"16\",\"dateLabelFontSize\":\"13\",\"dateLabelColor\":\"#666\",\"verticalLineWidth\":\"2\",\"barHeight\":\"30\",\"rowSpacing\":\"25\"},\"preparedBy\":\"\",\"showPreparedBy\":false,\"showTodayLine\":true,\"showFinishDateLine\":true,\"showMostLikelyLine\":false,\"showMonths\":false,\"globalWorkDays\":[1,2,3,4,5]}",
+   "ganttapp-storage-mode": "local"
+  },
+  "session": {}
+ },
+ {
+  "releases": [
+   "v0.22.1"
+  ],
+  "state": "cloud to local, Keep Local Copy",
+  "local": {
+   "ganttAppData": "{\"projects\":[{\"id\":\"p1\",\"name\":\"Cloud Plan\",\"owner\":\"ann\"}],\"releases\":[{\"id\":\"c1\",\"projectId\":\"p1\",\"name\":\"Cloud Release\",\"startDate\":\"2026-01-01\",\"earlyFinishDate\":\"2026-02-01\",\"lateFinishDate\":\"2026-03-01\"}],\"preparedBy\":\"Cloud Person\"}",
+   "ganttapp-storage-mode": "local",
+   "spert_tos_accepted_version": "04-05-2026"
+  },
+  "session": {}
+ },
+ {
+  "releases": [
+   "v0.22.1"
+  ],
+  "state": "an invitation landing, signed out",
+  "local": {
+   "ganttAppData": "{\"projects\":[],\"releases\":[],\"chartDisplaySettings\":{\"releaseNameFontSize\":\"16\",\"dateLabelFontSize\":\"13\",\"dateLabelColor\":\"#666\",\"verticalLineWidth\":\"2\",\"barHeight\":\"30\",\"rowSpacing\":\"25\"},\"preparedBy\":\"\",\"showPreparedBy\":false,\"showTodayLine\":true,\"showFinishDateLine\":true,\"showMostLikelyLine\":false,\"showMonths\":false,\"globalWorkDays\":[1,2,3,4,5]}"
+  },
+  "session": {
+   "ganttapp_pending_invite_token": "tok-123"
+  }
+ },
+ {
+  "releases": [
+   "v16.5"
+  ],
+  "state": "signed-in local",
+  "local": {
+   "ganttAppData": "{\"projects\":[{\"id\":\"p1\",\"name\":\"Local Plan\",\"finishDate\":\"2027-01-31\",\"workDays\":[1,2,3,4]},{\"id\":\"L1\",\"name\":\"Fresh Plan\"}],\"releases\":[{\"id\":\"r1\",\"projectId\":\"p1\",\"name\":\"Release r1\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\",\"status\":\"complete\"},{\"id\":\"r2\",\"projectId\":\"p1\",\"name\":\"Release r2\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\",\"mostLikelyFinishDate\":\"2026-06-10\"},{\"id\":\"r3\",\"projectId\":\"L1\",\"name\":\"Release r3\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\"}],\"legendLabels\":{\"solidBar\":\"Local Solid\"},\"chartDisplaySettings\":{\"releaseNameFontSize\":\"16\",\"dateLabelFontSize\":\"13\",\"dateLabelColor\":\"#666\",\"verticalLineWidth\":\"2\",\"barHeight\":\"30\",\"rowSpacing\":\"25\"},\"preparedBy\":\"Local Person\",\"showPreparedBy\":false,\"showTodayLine\":true,\"showFinishDateLine\":true,\"showMostLikelyLine\":false,\"showMonths\":false,\"globalWorkDays\":[1,2,3,4,5,6]}",
+   "ganttAppSnapshots": "[{\"id\":\"s1\",\"projectId\":\"p1\",\"name\":\"Snap s1\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"releases\":[{\"id\":\"r1\",\"projectId\":\"p1\",\"name\":\"Release r1\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\"}]}]",
+   "spert_tos_accepted_version": "04-05-2026"
+  },
+  "session": {}
+ },
+ {
+  "releases": [
+   "v16.5"
+  ],
+  "state": "cloud, with a copy kept after an upload",
+  "local": {
+   "ganttAppData": "{\"projects\":[{\"id\":\"p1\",\"name\":\"Local Plan\",\"finishDate\":\"2027-01-31\",\"workDays\":[1,2,3,4]},{\"id\":\"L1\",\"name\":\"Fresh Plan\"}],\"releases\":[{\"id\":\"r1\",\"projectId\":\"p1\",\"name\":\"Release r1\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\",\"status\":\"complete\"},{\"id\":\"r2\",\"projectId\":\"p1\",\"name\":\"Release r2\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\",\"mostLikelyFinishDate\":\"2026-06-10\"},{\"id\":\"r3\",\"projectId\":\"L1\",\"name\":\"Release r3\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\"}],\"legendLabels\":{\"solidBar\":\"Local Solid\"},\"chartDisplaySettings\":{\"releaseNameFontSize\":\"16\",\"dateLabelFontSize\":\"13\",\"dateLabelColor\":\"#666\",\"verticalLineWidth\":\"2\",\"barHeight\":\"30\",\"rowSpacing\":\"25\"},\"preparedBy\":\"Local Person\",\"showPreparedBy\":false,\"showTodayLine\":true,\"showFinishDateLine\":true,\"showMostLikelyLine\":false,\"showMonths\":false,\"globalWorkDays\":[1,2,3,4,5,6]}",
+   "ganttAppSnapshots": "[{\"id\":\"s1\",\"projectId\":\"p1\",\"name\":\"Snap s1\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"releases\":[{\"id\":\"r1\",\"projectId\":\"p1\",\"name\":\"Release r1\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\"}]}]",
+   "ganttapp-has-uploaded-to-cloud": "true",
+   "ganttapp-storage-mode": "cloud",
+   "spert_tos_accepted_version": "04-05-2026"
+  },
+  "session": {}
+ },
+ {
+  "releases": [
+   "v15.3"
+  ],
+  "state": "old shapes",
+  "local": {
+   "ganttAppData": "{\"projects\":[{\"id\":\"o1\",\"name\":\"Old Plan\"}],\"releases\":[{\"id\":\"r1\",\"projectId\":\"o1\",\"name\":\"Release r1\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\",\"completed\":true},{\"id\":\"r2\",\"projectId\":\"o1\",\"name\":\"Release r2\",\"startDate\":\"2026-05-04\",\"earlyFinishDate\":\"2026-06-01\",\"lateFinishDate\":\"2026-06-29\",\"completed\":false,\"hidden\":true}],\"legendLabels\":{\"solidBar\":\"Design, Code, Test\",\"hatchedBar\":\"Delivery Uncertainty\",\"finishDateLine\":\"Project Finish Date\",\"mostLikelyLine\":\"Most Likely Finish\"},\"chartDisplaySettings\":{\"releaseNameFontSize\":\"16\",\"dateLabelFontSize\":\"13\",\"dateLabelColor\":\"#666\",\"verticalLineWidth\":\"2\",\"barHeight\":\"30\",\"rowSpacing\":\"25\"},\"preparedBy\":\"\",\"showPreparedBy\":false,\"showTodayLine\":true,\"showFinishDateLine\":true,\"showMostLikelyLine\":false,\"showMonths\":false}"
+  },
+  "session": {}
+ },
+ {
+  "releases": [
+   "v2.1"
+  ],
+  "state": "its page",
+  "local": {
+   "gantt_app_data": "{\"projects\":[{\"id\":\"1797526964287\",\"name\":\"First Plan\"}],\"releases\":[{\"id\":\"1797526964381\",\"projectId\":\"1797526964287\",\"name\":\"R1\",\"startDate\":\"2026-01-05\",\"earlyFinishDate\":\"2026-02-02\",\"lateFinishDate\":\"2026-03-02\"}]}"
+  },
+  "session": {}
+ }
+]

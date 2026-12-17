@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { useLayoutEffect, useState } from 'react';
 import { useBufferedField } from '../useBufferedField';
 
-const live = { store: '', setStore: (_v: string): void => {} };
+const live = { store: '', setStore: (v: string): void => { void v; } };
 function Field() {
   const [value, setValue] = useState('Alpha');
   useLayoutEffect(() => { live.store = value; live.setStore = setValue; });

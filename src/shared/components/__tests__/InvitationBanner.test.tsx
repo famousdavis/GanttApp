@@ -3,12 +3,11 @@
 // See LICENSE file in the project root for full license text.
 
 // InvitationBanner tests — what each banner state renders, and the sign-in
-// buttons. Sign-in runs through the real useSignInWithTosGate: only useAuth
-// beneath it is mocked, so the consent dialog, the provider signed in after
-// consent and the error message shown all come from the real gate. The
-// landing hook is mocked so each test can set the banner state directly; its
-// own behaviour is tested in useInvitationLanding.test.tsx. The storage mode is
-// mocked too (v0.36.2): the claimed banner's second sentence depends on it.
+// buttons, which are the Account dialog's own (v0.40.0): the real hook, buttons
+// and Terms dialog, with only the sign-in itself mocked. The landing hook is
+// mocked so each test can set the banner state directly; its own behaviour is
+// tested in useInvitationLanding.test.tsx. `claimReload` says where the claimed
+// project's reload is.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
@@ -23,19 +22,16 @@ const mockUseInvitationLanding = vi.fn();
 const mockUseAuth = vi.fn();
 const mockUseAppData = vi.fn();
 const mockUseTheme = vi.fn();
-const mockUseStorage = vi.fn();
 const mockDismiss = vi.fn();
-const mockSignInWithGoogle = vi.fn();
-const mockSignInWithMicrosoft = vi.fn();
+const signInWith = vi.hoisted(() => vi.fn());
 
 vi.mock('../../../lib/feature-flags', () => ({
   INVITATIONS_ENABLED: true,
 }));
-vi.mock('../../../lib/firebase', () => ({
-  isFirebaseAvailable: true,
-}));
+vi.mock('../../../lib/firebase', () => ({ auth: null, db: null, isFirebaseAvailable: true }));
+vi.mock('../../../features/account/lib/controller', () => ({ signInWith }));
 vi.mock('../../hooks/useInvitationLanding', () => ({
-  useInvitationLanding: (opts: unknown) => mockUseInvitationLanding(opts),
+  useInvitationLanding: () => mockUseInvitationLanding(),
 }));
 vi.mock('../../../context/AuthContext', () => ({
   useAuth: () => mockUseAuth(),
@@ -46,15 +42,14 @@ vi.mock('../../../context/AppDataContext', () => ({
 vi.mock('../../../context/ThemeContext', () => ({
   useTheme: () => mockUseTheme(),
 }));
-vi.mock('../../../context/StorageContext', () => ({
-  useStorage: () => mockUseStorage(),
-}));
 
 const TOS_ACCEPTED_KEY = 'spert_tos_accepted_version';
-const INVITED = "You've been invited to a GanttApp™ project";
-const INSTRUCTION = 'Sign in with the email address that received this invitation.';
-const UNAVAILABLE = 'Cloud sign-in is unavailable in this build.';
-const TOS_HEADING = 'Terms of Service & Privacy Policy';
+const INVITED = "You've been invited to a GanttApp™ project. Sign in with the email address that received this invitation.";
+const UNAVAILABLE = "Sign-in isn't available in this build.";
+const TOS_HEADING = 'Enable Cloud Storage';
+const BLOCKED = 'Your browser blocked the sign-in window. Allow pop-ups for this site and try again.';
+const body = () => screen.getByRole('status').textContent;
+const termsDialog = () => screen.queryByRole('dialog', { name: TOS_HEADING });
 const GOOGLE = 'Sign in with Google';
 const MICROSOFT = 'Sign in with Microsoft';
 const DISMISS = 'Dismiss invitation banner';
@@ -81,12 +76,7 @@ function setLanding(
 }
 
 function setAuth(firebaseAvailable: boolean, user: { uid: string } | null) {
-  mockUseAuth.mockReturnValue({
-    user,
-    firebaseAvailable,
-    signInWithGoogle: mockSignInWithGoogle,
-    signInWithMicrosoft: mockSignInWithMicrosoft,
-  });
+  mockUseAuth.mockReturnValue({ user, firebaseAvailable });
 }
 
 function renderBanner({
@@ -102,7 +92,7 @@ function renderBanner({
   return render(<InvitationBanner />);
 }
 
-// Sign-in is async; let the gate's promise chain settle inside act.
+// Sign-in is async; let its promise chain settle inside act.
 async function click(element: HTMLElement) {
   await act(async () => {
     fireEvent.click(element);
@@ -113,13 +103,9 @@ describe('InvitationBanner', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    mockSignInWithGoogle.mockResolvedValue(undefined);
-    mockSignInWithMicrosoft.mockResolvedValue(undefined);
-    mockUseAppData.mockReturnValue({ data: { projects: [], releases: [] }, loading: false });
+    signInWith.mockResolvedValue(null);
+    mockUseAppData.mockReturnValue({ claimReload: 'none' });
     mockUseTheme.mockReturnValue({ colors: LIGHT_THEME, resolvedTheme: 'light' });
-    // An invitee who lands signed out stays in local storage (the landing's switch to the cloud is refused before
-    // sign-in), so local is the default here; the cloud-mode tests say so.
-    mockUseStorage.mockReturnValue({ mode: 'local' });
   });
 
   describe('idle', () => {
@@ -136,48 +122,44 @@ describe('InvitationBanner', () => {
   describe('pre_auth', () => {
     it('shows the invitation text with Google and Microsoft sign-in buttons', () => {
       renderBanner();
-      expect(screen.getByText(INVITED)).toBeInTheDocument();
-      expect(screen.getByText(INSTRUCTION)).toBeInTheDocument();
+      expect(body()).toContain(INVITED);
       expect(screen.getByRole('button', { name: GOOGLE })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: MICROSOFT })).toBeInTheDocument();
       expect(screen.queryByText(UNAVAILABLE)).not.toBeInTheDocument();
     });
 
-    it('says cloud sign-in is unavailable, with no sign-in buttons, when Firebase is not configured', () => {
+    it('says sign-in is unavailable, with both buttons off, when Firebase is not configured', () => {
       renderBanner({ firebaseAvailable: false });
-      expect(screen.getByText(INVITED)).toBeInTheDocument();
+      expect(body()).toContain(INVITED);
       expect(screen.getByText(UNAVAILABLE)).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: GOOGLE })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: MICROSOFT })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: GOOGLE })).toBeDisabled();
+      expect(screen.getByRole('button', { name: MICROSOFT })).toBeDisabled();
     });
 
     it('opens the consent dialog when Google is chosen before the current terms are accepted', async () => {
       renderBanner();
       await click(screen.getByRole('button', { name: GOOGLE }));
-      expect(screen.getByText(TOS_HEADING)).toBeInTheDocument();
+      expect(termsDialog()).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Enable Cloud Storage' })).toBeDisabled();
-      expect(mockSignInWithGoogle).not.toHaveBeenCalled();
+      expect(signInWith).not.toHaveBeenCalled();
     });
 
     it('signs in with Microsoft straight away when the current terms are already accepted', async () => {
       localStorage.setItem(TOS_ACCEPTED_KEY, TOS_VERSION);
       renderBanner();
       await click(screen.getByRole('button', { name: MICROSOFT }));
-      expect(mockSignInWithMicrosoft).toHaveBeenCalledTimes(1);
-      expect(mockSignInWithGoogle).not.toHaveBeenCalled();
-      expect(screen.queryByText(TOS_HEADING)).not.toBeInTheDocument();
+      expect(signInWith.mock.calls).toEqual([['microsoft']]);
+      expect(termsDialog()).toBeNull();
     });
 
     // FRAME26 clean-up G3 (v0.35.0): the error line was #e53e3e, 3.79 / 3.58:1 on the info notice's ground. It is the
     // frame's --sf-error-text, which must reach 4.5:1 on --sf-info-bg in both themes.
     it('draws a failed sign-in in the frame\'s error text, at 4.5:1 or more on the info ground in both themes', async () => {
       localStorage.setItem(TOS_ACCEPTED_KEY, TOS_VERSION);
-      mockSignInWithGoogle.mockRejectedValue(
-        Object.assign(new Error('Firebase: Error (auth/popup-blocked).'), { code: 'auth/popup-blocked' }),
-      );
+      signInWith.mockResolvedValue({ code: 'auth/popup-blocked', provider: 'google' });
       renderBanner();
       await click(screen.getByRole('button', { name: GOOGLE }));
-      const line = await screen.findByText('Sign-in popup was blocked. Please allow popups for this site.');
+      const line = await screen.findByText(BLOCKED);
       expect(line.style.color).toBe('var(--sf-error-text)');
       expect(line.closest('.sf-notice--info')).not.toBeNull();
       for (const theme of ['light', 'dark'] as const) {
@@ -187,40 +169,36 @@ describe('InvitationBanner', () => {
 
     it('shows a failed sign-in as the friendly message for its Firebase error code', async () => {
       localStorage.setItem(TOS_ACCEPTED_KEY, TOS_VERSION);
-      mockSignInWithGoogle.mockRejectedValue(
-        Object.assign(new Error('Firebase: Error (auth/popup-blocked).'), { code: 'auth/popup-blocked' }),
-      );
+      signInWith.mockResolvedValue({ code: 'auth/popup-blocked', provider: 'google' });
       renderBanner();
       await click(screen.getByRole('button', { name: GOOGLE }));
-      expect(mockSignInWithGoogle).toHaveBeenCalledTimes(1);
-      expect(
-        await screen.findByText('Sign-in popup was blocked. Please allow popups for this site.'),
-      ).toBeInTheDocument();
+      expect(signInWith).toHaveBeenCalledTimes(1);
+      expect(await screen.findByText(BLOCKED)).toHaveAttribute('role', 'alert');
       expect(screen.queryByText(/auth\/popup-blocked/)).not.toBeInTheDocument();
     });
 
     it.each([
-      { provider: 'Google', button: GOOGLE, chosen: mockSignInWithGoogle, other: mockSignInWithMicrosoft },
-      { provider: 'Microsoft', button: MICROSOFT, chosen: mockSignInWithMicrosoft, other: mockSignInWithGoogle },
-    ])('accepting the terms in the consent dialog signs in with $provider, the provider clicked', async ({ button, chosen, other }) => {
+      { provider: 'google', button: GOOGLE },
+      { provider: 'microsoft', button: MICROSOFT },
+    ])('accepting the terms in the consent dialog signs in with $provider, the provider clicked', async ({ provider, button }) => {
       renderBanner();
       await click(screen.getByRole('button', { name: button }));
       fireEvent.click(screen.getByRole('checkbox'));
       await click(screen.getByRole('button', { name: 'Enable Cloud Storage' }));
-      expect(chosen).toHaveBeenCalledTimes(1);
-      expect(other).not.toHaveBeenCalled();
-      expect(screen.queryByText(TOS_HEADING)).not.toBeInTheDocument();
+      expect(signInWith.mock.calls).toEqual([[provider]]);
+      expect(localStorage.getItem(TOS_ACCEPTED_KEY)).toBe(TOS_VERSION);
+      expect(termsDialog()).toBeNull();
     });
 
     it('Cancel in the consent dialog closes it without signing in', async () => {
       renderBanner();
       await click(screen.getByRole('button', { name: GOOGLE }));
-      expect(screen.getByText(TOS_HEADING)).toBeInTheDocument();
+      expect(termsDialog()).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-      expect(screen.queryByText(TOS_HEADING)).not.toBeInTheDocument();
-      expect(screen.getByText(INVITED)).toBeInTheDocument();
-      expect(mockSignInWithGoogle).not.toHaveBeenCalled();
+      expect(termsDialog()).toBeNull();
+      expect(body()).toContain(INVITED);
+      expect(signInWith).not.toHaveBeenCalled();
       expect(localStorage.getItem(TOS_ACCEPTED_KEY)).toBeNull();
     });
 
@@ -232,35 +210,19 @@ describe('InvitationBanner', () => {
   });
 
   describe('claimed', () => {
-    it('lists every claimed project, with the plural wording for more than one, in cloud mode', () => {
-      mockUseStorage.mockReturnValue({ mode: 'cloud' });
-      renderBanner({ bannerState: 'claimed', claimedProjectNames: ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta'] });
-      expect(screen.getByText("You've been added to: Alpha, Beta, Gamma, Delta, Epsilon, Zeta")).toBeInTheDocument();
-      expect(screen.getByText('The projects should now appear in your project list.')).toBeInTheDocument();
-    });
-
-    it('uses the singular wording for one claimed project, in cloud mode', () => {
-      mockUseStorage.mockReturnValue({ mode: 'cloud' });
-      renderBanner({ bannerState: 'claimed', claimedProjectNames: ['Alpha'] });
-      expect(screen.getByText("You've been added to: Alpha")).toBeInTheDocument();
-      expect(screen.getByText('The project should now appear in your project list.')).toBeInTheDocument();
-    });
-
-    it('in local mode says where to view the claimed project instead of promising the list (R13, R16)', () => {
-      renderBanner({ bannerState: 'claimed', claimedProjectNames: ['Alpha'] });
-      expect(screen.getByText("You've been added to: Alpha")).toBeInTheDocument();
-      expect(screen.getByText('Switch to Cloud in Settings → Storage to view it.')).toBeInTheDocument();
-      expect(screen.queryByText(/should now appear/)).toBeNull();
-    });
-
-    it('in local mode uses "them" for more than one claimed project', () => {
-      renderBanner({ bannerState: 'claimed', claimedProjectNames: ['Alpha', 'Beta'] });
-      expect(screen.getByText('Switch to Cloud in Settings → Storage to view them.')).toBeInTheDocument();
-    });
-
-    it('in cloud mode does not show the local-mode hint', () => {
-      mockUseStorage.mockReturnValue({ mode: 'cloud' });
-      renderBanner({ bannerState: 'claimed', claimedProjectNames: ['Alpha'] });
+    it.each([
+      { claimReload: 'none', names: ['Alpha', 'Beta'], text: 'The projects should now appear in your project list.' },
+      { claimReload: 'none', names: ['Alpha'], text: 'The project should now appear in your project list.' },
+      { claimReload: 'waiting', names: ['Alpha', 'Beta'], text: 'The projects will appear in your project list once GanttApp™ can reach your account and has saved your changes.' },
+      { claimReload: 'waiting', names: ['Alpha'], text: 'The project will appear in your project list once GanttApp™ can reach your account and has saved your changes.' },
+      { claimReload: 'refused', names: ['Alpha'], text: "Some of your changes couldn't be saved to your account, so the project isn't shown yet. It will appear once they're saved, or the next time you open GanttApp™. Changes not saved by then may be lost." },
+      { claimReload: 'refused', names: ['Alpha', 'Beta'], text: "Some of your changes couldn't be saved to your account, so the projects aren't shown yet. The projects will appear once your changes are saved, or the next time you open GanttApp™. Changes not saved by then may be lost." },
+    ])('names what was claimed ($names), and where it is while the reload is "$claimReload"', ({ claimReload, names, text }) => {
+      mockUseAppData.mockReturnValue({ claimReload });
+      renderBanner({ bannerState: 'claimed', claimedProjectNames: names });
+      expect(screen.getByText(`You've been added to: ${names.join(', ')}`)).toBeInTheDocument();
+      const lines = Array.from(screen.getByRole('status').querySelectorAll('p')).map((p) => p.textContent);
+      expect(lines[1]).toBe(text);
       expect(screen.queryByText(/Switch to Cloud/)).toBeNull();
     });
 
@@ -288,7 +250,7 @@ describe('InvitationBanner', () => {
     it('R10: pre_auth with a signed-in user is shown as claiming, not with the sign-in buttons', () => {
       renderBanner({ bannerState: 'pre_auth', user: { uid: 'u-1' } });
       expect(screen.getByText('Verifying invitation…')).toBeInTheDocument();
-      expect(screen.queryByText(INVITED)).toBeNull();
+      expect(body()).not.toContain(INVITED);
       expect(screen.queryByRole('button', { name: MICROSOFT })).toBeNull();
       expect(screen.getByRole('status').getAttribute('data-invitation-state')).toBe('claiming');
     });
@@ -384,33 +346,8 @@ describe('InvitationBanner', () => {
       renderBanner({ bannerState: 'pre_auth' });
       const root = screen.getByRole('status');
       await click(screen.getByRole('button', { name: GOOGLE }));
-      expect(screen.getByText(TOS_HEADING)).toBeInTheDocument();
+      expect(termsDialog()).toBeInTheDocument();
       expect(screen.getByRole('status')).toBe(root);
-    });
-  });
-
-  describe('landing hook inputs', () => {
-    // These inputs hold back the automatic switch to cloud storage while
-    // app data is loading or the browser already holds local projects.
-    it('hands the landing hook the in-memory project count and the app-data loading state', () => {
-      const projects = [{ id: 'p1', name: 'Alpha' }, { id: 'p2', name: 'Beta' }];
-      mockUseAppData.mockReturnValue({ data: { projects, releases: [] }, loading: true });
-      const { rerender } = renderBanner();
-      expect(mockUseInvitationLanding).toHaveBeenLastCalledWith({ localProjectCount: 2, appDataLoading: true });
-
-      mockUseAppData.mockReturnValue({ data: { projects, releases: [] }, loading: false });
-      rerender(<InvitationBanner />);
-      expect(mockUseInvitationLanding).toHaveBeenLastCalledWith({ localProjectCount: 2, appDataLoading: false });
-    });
-
-    it('counts an archived project, so that it holds back the switch too', () => {
-      const projects = [{ id: 'p1', name: 'Alpha' }];
-      mockUseAppData.mockReturnValue({
-        data: { projects, releases: [], projectPrefs: { p1: { archived: true } } },
-        loading: false,
-      });
-      renderBanner();
-      expect(mockUseInvitationLanding).toHaveBeenLastCalledWith({ localProjectCount: 1, appDataLoading: false });
     });
   });
 });

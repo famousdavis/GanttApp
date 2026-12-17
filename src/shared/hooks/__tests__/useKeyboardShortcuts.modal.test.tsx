@@ -17,7 +17,7 @@ import { isModalSurfaceOpen, modalSurfaceProps } from '../../utils/modalSurface'
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { ProjectDialog } from '../../../features/projects/ProjectDialog';
 import { projectsTabPalette } from '../../../features/projects/projectsTabPalette';
-import { TosConsentModal } from '../../../features/settings/TosConsentModal';
+import { AccountModal } from '../../../features/account/components/AccountModal';
 import { ShareDialog } from '../../../features/projects/ShareDialog';
 import { LIGHT_THEME } from '../../utils/theme';
 import type { CloudGanttStorageService } from '../../storage';
@@ -60,7 +60,7 @@ const SURFACES: Array<{ name: string; el: () => ReactElement }> = [
       />
     ),
   },
-  { name: 'the terms consent dialog', el: () => <TosConsentModal colors={LIGHT_THEME} onAccept={vi.fn()} onCancel={vi.fn()} /> },
+  { name: 'an account dialog', el: () => <AccountModal title="Sign in" onClose={vi.fn()}>x</AccountModal> },
   {
     name: 'the sharing dialog',
     el: () => <ShareDialog projectId="p1" projectName="Alpha" cloudStorage={cloudStorageStub()} onClose={vi.fn()} />,

@@ -4,11 +4,11 @@
 
 // FRAME26 pass 3's GanttApp leftovers (v0.36.0), pinned where a unit test can see them. The browser measures the same
 // items on the local build (frame-check and the seat's probes); these keep them from coming back unnoticed.
-//   G1 / Y1 the © year (footer) · G2 Chart Settings wraps at zoom · G4 the Storage settings' message colours
+//   G1 / Y1 the © year (footer) · G2 Chart Settings wraps at zoom · G4 the account's message colours
 // The About page's words are in src/features/about/__tests__/AboutTab.test.tsx; its place on the page, G3 and Y1
 // through the real page are in frame-about.page.test.tsx.
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/react';
@@ -76,12 +76,12 @@ describe('G2: Chart Settings wraps rather than running off the window at 125 % a
   });
 });
 
-describe('G4: the Storage settings\' messages take the frame\'s text tokens', () => {
-  it('no #e53e3e or #38a169 text colour is left in StorageSection.tsx; the red delete button\'s fill stays', () => {
-    const src = read('src', 'features', 'settings', 'StorageSection.tsx');
-    expect(src).not.toMatch(/color:\s*[^,\n]*'#e53e3e'/);
-    expect(src).not.toMatch(/'#38a169'/);
-    expect(src).toMatch(/background: '#e53e3e'/);
+describe('G4: the account\'s messages take the frame\'s text tokens', () => {
+  it('a failed sign-in is drawn in --sf-error-text, and no #e53e3e or #38a169 is left in the account\'s components', () => {
+    const dir = join(process.cwd(), 'src', 'features', 'account', 'components');
+    const all = readdirSync(dir).filter((f) => f.endsWith('.tsx')).map((f) => readFileSync(join(dir, f), 'utf8')).join('\n');
+    expect(all).toMatch(/color: 'var\(--sf-error-text\)'/);
+    expect(all).not.toMatch(/#e53e3e|#38a169/i);
   });
 
   it('the tokens reach 4.5:1 on the page ground in both themes', () => {

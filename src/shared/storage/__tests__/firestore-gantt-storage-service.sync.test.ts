@@ -604,7 +604,6 @@ describe('FirestoreGanttStorageServiceImpl — sync behaviour', () => {
 // against no baseline writes every project as new (a full set() with only
 // this user as a member) and every setting over the stored ones.
 describe('FirestoreGanttStorageServiceImpl — no save before a load', () => {
-  const LOAD_FAILED = 'Your cloud data did not load, so changes are not being saved. Reload the page to try again.';
   const NOT_LOADED = 'Your cloud data did not load, so changes cannot be saved. Reload the page to try again.';
   // The methods these tests call are reached through optional access, so that
   // against a service without them a test fails at its assertion rather than
@@ -612,7 +611,6 @@ describe('FirestoreGanttStorageServiceImpl — no save before a load', () => {
   type LoadApi = {
     setAsideLoad?: (loaded: AppData) => void;
     canWrite?: () => boolean;
-    readAppData?: () => Promise<AppData | null>;
   };
   const loadApi = (s: FirestoreGanttStorageServiceImpl) => s as unknown as LoadApi;
   const settingsWrites = () => fake.state.writes.filter((w) => w.path === 'ganttapp_settings/u1');
@@ -677,10 +675,11 @@ describe('FirestoreGanttStorageServiceImpl — no save before a load', () => {
     expect(fake.state.writes).toEqual([]);
   });
 
-  it('reports a failed first load in words that say changes are not being saved', async () => {
+  it('says nothing of a failed first load: the page shows that it could not reach the account (v0.40.0)', async () => {
     failNextSettingsRead();
     expect(await service.loadAppData()).toBeNull();
-    expect(onSaveResult.mock.calls).toEqual([[LOAD_FAILED]]);
+    expect(onSaveResult).not.toHaveBeenCalled();
+    expect(service.canWrite()).toBe(false);
   });
 
   // Control: true before this release and after it.
@@ -705,14 +704,14 @@ describe('FirestoreGanttStorageServiceImpl — no save before a load', () => {
     expect(onSaveResult).not.toHaveBeenCalled();
   });
 
-  it('refuses saves after a first load is set aside, and reports it as a failed load', async () => {
+  it('refuses saves after a first load is set aside', async () => {
     const loaded = (await service.loadAppData())!; // an empty cloud
     loadApi(service).setAsideLoad?.(loaded);
 
     await service.saveAppData({ projects: [{ id: 'L1', name: 'Local' }], releases: [] });
     await flushSave();
     expect(projectWrites('L1')).toEqual([]);
-    expect(onSaveResult.mock.calls).toEqual([[LOAD_FAILED]]);
+    expect(service.canWrite()).toBe(false);
   });
 
   it('keeps the earlier baseline when a reload is set aside', async () => {
@@ -740,14 +739,6 @@ describe('FirestoreGanttStorageServiceImpl — no save before a load', () => {
     expect(projectWrites('p2').map(action)).toEqual(['update']);
   });
 
-  it('clears its own failed-load report when a later load succeeds', async () => {
-    failNextSettingsRead();
-    await service.loadAppData();
-    await service.loadAppData();
-    expect(onSaveResult.mock.calls).toEqual([[LOAD_FAILED], [null]]);
-  });
-
-  // Guards the clear above: cannot be red on code that never clears on a load.
   it('does not clear a failed save’s report when a later load succeeds', async () => {
     seedProject('p1', 'Alpha');
     const loaded = (await service.loadAppData())!;
@@ -807,49 +798,6 @@ describe('FirestoreGanttStorageServiceImpl — no save before a load', () => {
   // a load changes: the data saves are compared with, the load that may be set
   // aside, and the failed-load report. Between them the tests below watch all
   // three.
-  it('reads the cloud after a failed first load, and leaves saving refused and the failure reported', async () => {
-    seedProject('p1', 'Alpha');
-    failNextSettingsRead();
-    await service.loadAppData();
-
-    const read = await loadApi(service).readAppData?.();
-
-    expect(read?.projects.map((p) => p.id)).toEqual(['p1']);
-    expect(read?.preparedBy).toBe('Cloud Person');
-    expect(loadApi(service).canWrite?.()).toBe(false);
-    expect(onSaveResult.mock.calls).toEqual([[LOAD_FAILED]]);
-    await service.saveAppData({ projects: [{ id: 'p1', name: 'Stale' }], releases: [] });
-    await flushSave();
-    expect(fake.state.writes).toEqual([]);
-  });
-
-  it('reads the cloud without changing what the next save is compared with', async () => {
-    seedProject('p1', 'Alpha');
-    const loaded = (await service.loadAppData())!;
-    seedProject('p3', 'Gamma'); // added on another device after the load
-
-    const read = await loadApi(service).readAppData?.();
-    await service.saveAppData(renamed(loaded, 'p1', 'Renamed'));
-    await flushSave();
-
-    expect(read?.projects.map((p) => p.id)).toEqual(['p1', 'p3']);
-    expect(projectWrites('p1').map(action)).toEqual(['update']);
-    expect(projectWrites('p3')).toEqual([]); // not deleted
-  });
-
-  // The app sets a load aside in the continuation that received it, so no read
-  // comes between them; this guards the service's own bookkeeping.
-  it('reads the cloud without stopping the load before it from being set aside', async () => {
-    const loaded = (await service.loadAppData())!; // a first load, of an empty cloud
-    seedProject('p3', 'Gamma');
-
-    const read = await loadApi(service).readAppData?.();
-    loadApi(service).setAsideLoad?.(loaded);
-
-    expect(read?.projects.map((p) => p.id)).toEqual(['p3']);
-    expect(loadApi(service).canWrite?.()).toBe(false);
-    expect(onSaveResult.mock.calls).toEqual([[LOAD_FAILED]]);
-  });
 });
 
 // A project created here, a revoke during a save, and a snapshot written under

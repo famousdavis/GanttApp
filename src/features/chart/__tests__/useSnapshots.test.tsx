@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { useSnapshots } from '../useSnapshots';
+import * as AppDataModule from '../../../context/AppDataContext';
 import { AppDataProvider } from '../../../context/AppDataContext';
 import * as StorageModule from '../../../context/StorageContext';
 import { StorageProvider } from '../../../context/StorageContext';
@@ -481,6 +482,9 @@ describe('useSnapshots', () => {
     const useStorageSpy = vi.spyOn(StorageModule, 'useStorage')
       .mockImplementation(() => ({ storage: currentStorage }) as unknown as ReturnType<typeof StorageModule.useStorage>);
 
+    const useAppDataSpy = vi.spyOn(AppDataModule, 'useAppData')
+      .mockImplementation(() => ({ loadEpoch: 0 }) as unknown as ReturnType<typeof AppDataModule.useAppData>);
+
     const { result, rerender } = renderHook(() => useSnapshots('p1'));
     expect(firstStorage.loadSnapshots).toHaveBeenCalledTimes(1);
 
@@ -498,6 +502,7 @@ describe('useSnapshots', () => {
 
     expect(result.current.allSnapshots.map(s => s.id)).toEqual(['from-second-storage']);
     useStorageSpy.mockRestore();
+    useAppDataSpy.mockRestore();
   });
 
   // v0.27.0 (Pass 5, I2): when the cloud driver dispatches the eviction

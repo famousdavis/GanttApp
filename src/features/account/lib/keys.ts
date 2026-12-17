@@ -51,6 +51,15 @@ export function readKey(key: string): string | null {
   }
 }
 
+/** An invitation this browser's page was opened with has not had its answer. */
+export function inviteWaiting(): boolean {
+  try {
+    return sessionStorage.getItem(INVITE_TOKEN_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
 /** Writes, and reads back. False when the browser refused it. */
 export function writeKey(key: string, value: string): boolean {
   try {

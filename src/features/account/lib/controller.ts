@@ -20,7 +20,7 @@ import {
 } from '../../../shared/storage/firestore-gantt-storage-service';
 import { LocalGanttStorageService } from '../../../shared/storage/local-gantt-storage-service';
 import { reportSave } from '../../../shared/storage/save-notice';
-import { INVITE_TOKEN_KEY, KEYS, removeKey, writeKey } from './keys';
+import { INVITE_TOKEN_KEY, KEYS, inviteWaiting, removeKey, writeKey } from './keys';
 import { hold } from './holds';
 import { goToProjects, pageData } from './pageBridge';
 import { currentSessionEnd, endSession, sessionGeneration } from './sessionEnd';
@@ -50,6 +50,8 @@ export interface Settle {
   interactive: boolean;
   /** Restored, with the hint: the only kind the first visit after the release may be. */
   restored: boolean;
+  /** With an invitation waiting. Its answer can come before the account's list does, so it is noted here. */
+  invited: boolean;
   touched: Set<string>;
 }
 
@@ -122,7 +124,7 @@ async function settleSignedIn(u: User, interactive: boolean, generation: number)
   }
   writeKey(KEYS.hint, '1');
   settled = u;
-  settle = { uid: u.uid, interactive, restored: from === 'restoring' && !interactive, touched: takeTouched() };
+  settle = { uid: u.uid, interactive, restored: from === 'restoring' && !interactive, invited: inviteWaiting(), touched: takeTouched() };
   if (interactive) noteOwedRecord(u.uid);
   if (db) setStorage(new FirestoreGanttStorageServiceImpl(db, u.uid, (message) => reportSave('cloud', message)));
   patchSession({

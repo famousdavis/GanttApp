@@ -18,7 +18,7 @@ import { holdLanded, isCounted, listCandidates, movedBefore, type Candidate } fr
 import { fingerprint, type Item } from './content';
 import { takeSettle, type Settle } from './controller';
 import { heldFor, itemOf, readHold } from './holds';
-import { INVITE_TOKEN_KEY, KEYS, readKey, removeKey, writeKey } from './keys';
+import { KEYS, inviteWaiting, readKey, removeKey, writeKey } from './keys';
 import { holdClosing, ifNotClosing, withAccountLock } from './locks';
 import { accountHas, codeOf, completeMove, isUnreachable, newRecord, readAccountSettings } from './move';
 import { pageData } from './pageBridge';
@@ -26,6 +26,7 @@ import {
   countMoved, dismiss, readRecord, recordsFor, removeRecord, removeSent, writeRecord, type UploadRecord,
 } from './records';
 import { currentSessionEnd } from './sessionEnd';
+import { patchSession } from './sessionStore';
 import { accountService } from './storageHolder';
 
 /** How long a move waits for the saves already under way, and "Moving…" for the account's list to be read again. */
@@ -328,14 +329,6 @@ function dropLandedHolds(uid: string, service: CloudGanttStorageService): void {
   if (rows) heldFor(uid).forEach(({ key, held }) => { if (holdLanded(held, rows)) removeKey(key); });
 }
 
-const inviteWaiting = (): boolean => {
-  try {
-    return sessionStorage.getItem(INVITE_TOKEN_KEY) !== null;
-  } catch {
-    return false;
-  }
-};
-
 /** The invitation's answer shows first. The banner takes the token when it comes, or after its own 30 s. */
 function afterInvitation(ended: Promise<void>): Promise<void> {
   return new Promise((resolve) => {
@@ -350,12 +343,12 @@ function afterInvitation(ended: Promise<void>): Promise<void> {
 }
 
 /** Whether the offer opens by itself: for this person's own work, never for what others left here. */
-function offerFor(settle: Settle | null, invited: boolean): Offer | null {
+function offerFor(settle: Settle | null): Offer | null {
   const counted = state.candidates.filter(isCounted);
   const oldMode = readKey(KEYS.oldMode);
-  if (settle && !invited) removeKey(KEYS.oldMode); // the first settle uses it up, whether or not the offer opens
+  if (settle && !settle.invited) removeKey(KEYS.oldMode); // the first settle uses it up, whether or not the offer opens
   if (!settle || counted.length === 0) return null;
-  if (settle.restored && !invited && oldMode === 'local-signed-in') return { ...CLOSED, open: true, firstVisit: true };
+  if (settle.restored && !settle.invited && oldMode === 'local-signed-in') return { ...CLOSED, open: true, firstVisit: true };
   const own = counted.some((c) => c.kind === 'unsent' || settle.touched.has(c.id));
   return settle.interactive && own ? { ...CLOSED, open: true } : null;
 }
@@ -366,7 +359,6 @@ export async function runAccountPhase(uid: string): Promise<void> {
   const settle = takeSettle(uid);
   if (!service) return;
   const ended = currentSessionEnd();
-  const invited = inviteWaiting();
   await withAccountLock(uid, async () => {
     if (accountService() !== service) return;
     await finishEarlierMoves(uid, service, ended);
@@ -374,7 +366,9 @@ export async function runAccountPhase(uid: string): Promise<void> {
   });
   if (accountService() !== service) return;
   refresh(uid, service);
-  if (invited && inviteWaiting()) await afterInvitation(ended);
-  const offer = accountService() === service ? offerFor(settle, invited) : null;
-  if (offer && !state.offer.open) patch({ offer });
+  if (settle?.invited && inviteWaiting()) await afterInvitation(ended);
+  const offer = accountService() === service ? offerFor(settle) : null;
+  if (!offer || state.offer.open) return;
+  patchSession({ dialogOpen: false }); // the Account dialog stays open after a sign-in, unless the offer opens
+  patch({ offer });
 }

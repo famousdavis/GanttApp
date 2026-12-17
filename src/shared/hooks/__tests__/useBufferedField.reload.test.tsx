@@ -12,7 +12,7 @@ import { useBufferedField } from '../useBufferedField';
 const live = { store: '', setStore: (v: string): void => { void v; } };
 function Field() {
   const [value, setValue] = useState('Alpha');
-  useLayoutEffect(() => { live.store = value; live.setStore = setValue; });
+  useLayoutEffect(() => { live.store = value; live.setStore = setValue; }, [value]);
   const f = useBufferedField({ storeValue: value, onCommit: setValue });
   return <input value={f.draft} onChange={f.handleChange} onFocus={f.handleFocus} onBlur={f.handleBlur} onKeyDown={f.handleKeyDown} />;
 }

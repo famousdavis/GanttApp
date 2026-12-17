@@ -26,7 +26,9 @@ import {
   signedOutAnnouncement, signedOutElsewhereNotice, termsSignOutNotice, type Provider,
 } from '../../../lib/spert-account';
 import { getAccountState } from '../lib/phase';
+import { sessionGeneration } from '../lib/sessionEnd';
 import { getSession } from '../lib/sessionStore';
+import { termsCheck } from '../lib/terms';
 import { heldFor } from '../lib/holds';
 import { GA_WORDS } from '../lib/words';
 
@@ -398,6 +400,17 @@ describe('the end of a session (T6)', () => {
   });
 });
 
+it('a Terms answer for a session that has ended is not stored (C1)', async () => {
+  cloud.docs.set('users/ann', { tosVersion: TOS_VERSION });
+  await openPage(Home);
+  cloud.auth.currentUser = fakeUser('ann');
+  const user = fakeUser('ann') as unknown as Parameters<typeof termsCheck>[0];
+  expect(await termsCheck(user, sessionGeneration() - 1)).toBe(true);
+  expect(localStorage.getItem(ACCEPTED)).toBeNull();
+  expect(await termsCheck(user, sessionGeneration())).toBe(true);
+  expect(localStorage.getItem(ACCEPTED)).toBe(TOS_VERSION);
+});
+
 describe('a sign-in that cannot be checked', () => {
   const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   async function stalled() {
@@ -427,6 +440,7 @@ describe('a sign-in that cannot be checked', () => {
   });
 
   it('"Continue without signing in" shows this browser, ends the session auth still has, and keeps the invitation', async () => {
+    cloud.docs.set('users/ann', { tosVersion: TOS_VERSION }); // nothing but the click keeps her out
     await stalled();
     sessionStorage.setItem(INVITE, 'tok-3');
     await wait(8_000);

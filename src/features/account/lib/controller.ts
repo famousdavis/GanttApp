@@ -98,10 +98,6 @@ function clearInviteToken(): void {
   }
 }
 
-function focusChip(): void {
-  document.querySelector<HTMLElement>('[data-sf="chip"]')?.focus();
-}
-
 // ── Settling ───────────────────────────────────────────────────────────────
 
 /** The page shows this browser's projects. Nothing is read again when it already does. */
@@ -283,10 +279,10 @@ async function completeSignOut(uid: string, opts: { keepInvite: boolean; lost: b
   if (!opts.keepInvite) clearInviteToken();
   await endAccountSession('browser', uid);
   patchSession({
-    dialogOpen: false, announcement: signedOutAnnouncement(GA_WORDS),
+    dialogOpen: false, // which gives the chip the focus
+    announcement: signedOutAnnouncement(GA_WORDS),
     notice: opts.lost ? { kind: 'choice', held: false, lost: true } : null,
   });
-  setTimeout(focusChip, 0);
   await signOutOfFirebase();
 }
 

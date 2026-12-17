@@ -599,6 +599,20 @@ describe('a read that fails', () => {
   });
 });
 
+it('a reload that changes nothing lets the next one go, with nothing on the page to save', async () => {
+  await env.remove('A');
+  holder.service = new FirestoreGanttStorageServiceImpl(env.db as never, 'ann', (m) => reports.push(m));
+  render(<AppDataProvider><Probe /><Body /></AppDataProvider>);
+  await until(() => !page.now.loading);
+  const before = env.listReads();
+  await claim(); // the project claimed has gone already
+  await until(() => env.listReads() > before && !page.now.reloading);
+  await wait(50);
+  expect(shown()).toEqual([]);
+  await acceptS();
+  await until(showsS);
+});
+
 describe('a moved project', () => {
   it('RB, G6: is on the page with its releases, colour and archive while its reload still waits', async () => {
     await mount();
@@ -677,6 +691,18 @@ describe('a moved project', () => {
     expect(await env.nameOf('P')).toBe('Renamed elsewhere');
     expect(await env.setting('showMonths')).toBe(true);
     s.dispose();
+  });
+
+  it('deleted on the page after its reload stays deleted (1f §1.5)', async () => {
+    await mount();
+    const move = await moveP();
+    await until(() => move.applied);
+    await untilSaved();
+    await edit((d) => ({ ...d, projects: d.projects.filter((p) => p.id !== 'P'), releases: d.releases.filter((r) => r.projectId !== 'P') }));
+    await wait(400);
+    await untilSaved();
+    expect(shown()).toEqual(['A:Alpha']);
+    expect(await env.nameOf('P')).toBeUndefined();
   });
 
   it('two in one move: nothing of the page is sent between them, and a move that throws lets saves go (H2)', async () => {

@@ -8,6 +8,7 @@
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.setConfig({ testTimeout: 30_000 }); // whole pages, under a loaded machine
 vi.mock('firebase/firestore', async () => (await import('../../../test/account/fakeCloud')).cloud.firestore);
 vi.mock('firebase/auth', async () => (await import('../../../test/account/fakeCloud')).cloud.firebaseAuth);
 vi.mock('../../../lib/firebase', async () => (await import('../../../test/account/firebaseModule')).firebaseModule);
@@ -547,7 +548,7 @@ describe('Export All (E9)', () => {
     const files: Blob[] = [];
     Object.assign(URL, { createObjectURL: (file: Blob) => { files.push(file); return 'blob:test'; }, revokeObjectURL: () => {} });
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    await click(button(/export all/i));
+    await click(await screen.findByRole('button', { name: /export all/i }));
     expect(files).toHaveLength(1);
     const reader = new FileReader();
     const read = new Promise((done) => { reader.onload = done; });

@@ -13,6 +13,7 @@ import { useAppData } from '../../context/AppDataContext';
 import { TOS_VERSION } from '../../lib/version';
 import { AccountSurfaces } from '../../features/account/components/AccountSurfaces';
 import { signInWith } from '../../features/account/lib/controller';
+import { getSession } from '../../features/account/lib/sessionStore';
 import { newPage } from './newPage';
 import { cloud, fakeUser } from './fakeCloud';
 
@@ -46,13 +47,21 @@ export async function run(step: () => Promise<unknown>) {
   expect(done).toBe(true);
 }
 
+/** Until the page has its list, or has had every chance to: some tests hold that back. Counted, not timed, so a busy
+ *  machine only makes it slower. */
+async function loaded() {
+  await settle(5);
+  for (let i = 0; i < 20 && (live.page.loading || getSession().status === 'restoring'); i++) await settle(5);
+}
+
 /** A new page: what a reload keeps is the browser's storage and auth's own user. `extra` renders beside it. */
 export async function open(extra?: ReactNode, { report = true }: { report?: boolean } = {}) {
   cleanup();
   newPage();
   render(<FullWrapper><Page /><AccountSurfaces />{extra}</FullWrapper>);
-  if (report) await act(async () => { cloud.report(cloud.auth.currentUser); });
-  await settle(5);
+  if (!report) return settle(5);
+  await act(async () => { cloud.report(cloud.auth.currentUser); });
+  await loaded();
 }
 
 /** The same, with one of the app's own pages in place of the bare list. */
@@ -60,15 +69,17 @@ export async function openPage(Home: ComponentType, opts: { report?: boolean } =
   cleanup();
   newPage();
   render(<FullWrapper><Page /><Home /></FullWrapper>);
-  if (opts.report !== false) await act(async () => { cloud.report(cloud.auth.currentUser); });
-  await settle(5);
+  if (opts.report === false) return settle(5);
+  await act(async () => { cloud.report(cloud.auth.currentUser); });
+  await loaded();
 }
 
 export async function signIn(uid: string) {
   localStorage.setItem('spert_tos_accepted_version', TOS_VERSION);
   cloud.nextUser(fakeUser(uid));
   await act(async () => { await signInWith('google'); });
-  await settle(20);
+  await settle(15);
+  await loaded();
 }
 
 export const rename = (id: string, name: string) => act(async () => {

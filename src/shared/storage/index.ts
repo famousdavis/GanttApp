@@ -8,5 +8,5 @@ export { LocalStorageDriver } from './local-storage-driver';
 export { LocalGanttStorageService, clearLocalProjectData } from './local-gantt-storage-service';
 export { FirestoreGanttStorageServiceImpl } from './firestore-gantt-storage-service';
 export type { CloudGanttStorageService } from './firestore-gantt-storage-service';
-export { executeFirestoreSave, releaseChanged, settingsChanged } from './firestore-save-executor';
+export { executeFirestoreSave, releaseChanged, settingsWrite } from './firestore-save-executor';
 export { removeCollaborator, getProjectMembers, listPendingInvites } from './firestore-sharing';

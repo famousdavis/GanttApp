@@ -6,7 +6,7 @@
 // When env vars are missing, exports null values and the app operates in local-only mode.
 
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
-import { initializeFirestore, getFirestore, memoryLocalCache, type Firestore } from 'firebase/firestore';
+import { initializeFirestore, getFirestore, memoryLocalCache, terminate, type Firestore } from 'firebase/firestore';
 import { getAuth, type Auth } from 'firebase/auth';
 import { getFunctions, httpsCallable, type Functions } from 'firebase/functions';
 
@@ -39,7 +39,30 @@ function getOrInitFirestore(firebaseApp: FirebaseApp): Firestore {
   }
 }
 
-export const db: Firestore | null = app ? getOrInitFirestore(app) : null;
+/**
+ * The current Firestore instance (v0.40.0). A live binding: every importer reads the instance in use when it reads
+ * `db`, and `replaceFirestore` swaps it at the end of each account session. Never keep a copy across a session's end:
+ * an ended instance refuses every call, and its writes never settle.
+ */
+export let db: Firestore | null = app ? getOrInitFirestore(app) : null;
+
+/**
+ * End the current Firestore instance and install a fresh one (ACCOUNT-CONTRACT §8 step 2). The SDK keeps a signed-out
+ * person's unsent writes in the instance and would send them if that person signed in again in this page; an ended
+ * instance never does. The swap is synchronous: `terminate()` unregisters the old instance before its first await, so
+ * the `initializeFirestore` after it builds a new one. Nothing may await a write of the ended instance.
+ */
+export async function replaceFirestore(): Promise<void> {
+  const old = db;
+  if (!app || !old) return;
+  const ending = terminate(old);
+  db = getOrInitFirestore(app);
+  try {
+    await ending;
+  } catch (e) {
+    console.error('[account] ending the Firestore instance failed:', e instanceof Error ? e.message : 'unknown');
+  }
+}
 
 export const auth: Auth | null = app ? getAuth(app) : null;
 

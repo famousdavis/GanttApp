@@ -96,19 +96,29 @@ export function useBufferedField({
   // by the render-effect above) so it never needs to re-register on render.
   useEffect(() => {
     return () => {
-      if (isFocusedRef.current && draftRef.current !== storeValueRef.current) {
+      if (isFocusedRef.current && draftRef.current !== storeValueRef.current && draftRef.current !== focusedWithRef.current) {
         const fn = sanitizeRef.current;
         onCommitRef.current(fn ? fn(draftRef.current) : draftRef.current);
       }
     };
   }, []);
 
+  // v0.40.0: a field commits only a draft the person changed since it was focused. A reload is applied under the open
+  // page and does not touch a focused field's draft, so a field focused but not typed in still holds the value from
+  // before the reload; committing that on blur put it back over the newer one, on screen and in the account.
+  const focusedWithRef = useRef<string | null>(null);
+
   const commit = useCallback(
     (value: string) => {
+      if (value === focusedWithRef.current) {
+        setDraft(storeValue);
+        return;
+      }
+      focusedWithRef.current = value;
       const committed = sanitize ? sanitize(value) : value;
       onCommit(committed);
     },
-    [onCommit, sanitize],
+    [onCommit, sanitize, storeValue],
   );
 
   const handleChange = useCallback(
@@ -117,8 +127,9 @@ export function useBufferedField({
   );
 
   const handleFocus = useCallback(() => {
+    focusedWithRef.current = draft;
     setIsFocused(true);
-  }, []);
+  }, [draft]);
 
   const handleBlur = useCallback(() => {
     setIsFocused(false);

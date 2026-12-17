@@ -13,9 +13,9 @@ import { deleteField, doc, runTransaction, writeBatch } from 'firebase/firestore
 import {
   projectToFirestoreMeta,
   releaseToFirestore,
-  appDataToUserSettings,
   appendChangeLogEntry,
 } from '../utils/firestore-converters';
+import { shownUserSettings } from '../utils/page-settings';
 
 /** Compare two releases to detect structural changes. */
 export function releaseChanged(prev: Release | undefined, curr: Release): boolean {
@@ -31,30 +31,46 @@ export function releaseChanged(prev: Release | undefined, curr: Release): boolea
   );
 }
 
-/** Compare user settings fields between two AppData snapshots. */
-export function settingsChanged(prev: AppData | null, curr: AppData): boolean {
-  if (!prev) return true;
-  return (
-    JSON.stringify(prev.chartColors) !== JSON.stringify(curr.chartColors) ||
-    prev.activePreset !== curr.activePreset ||
-    JSON.stringify(prev.legendLabels) !== JSON.stringify(curr.legendLabels) ||
-    prev.showTodayLine !== curr.showTodayLine ||
-    // v0.28.0 — without this, changing the status date alone never reaches
-    // Firestore (same silent-write-skip class as v12.5 reorder, v15.0 workDays,
-    // v16.0 status, v16.1 legendLabels). Regression-tested.
-    prev.todayDateOverride !== curr.todayDateOverride ||
-    prev.showFinishDateLine !== curr.showFinishDateLine ||
-    prev.showMostLikelyLine !== curr.showMostLikelyLine ||
-    prev.showMonths !== curr.showMonths ||
-    JSON.stringify(prev.chartDisplaySettings) !== JSON.stringify(curr.chartDisplaySettings) ||
-    prev.preparedBy !== curr.preparedBy ||
-    prev.showPreparedBy !== curr.showPreparedBy ||
-    JSON.stringify(prev.exportAttribution) !== JSON.stringify(curr.exportAttribution) ||
-    JSON.stringify(prev.globalWorkDays) !== JSON.stringify(curr.globalWorkDays) ||
-    // Without this a tile colour or an archive alone never reaches Firestore:
-    // nothing else in `data` changed, so nothing would be written.
-    JSON.stringify(prev.projectPrefs) !== JSON.stringify(curr.projectPrefs)
-  );
+/** One write to the settings document: exactly the fields named in `fields`, each replaced whole. */
+export interface SettingsWrite {
+  data: Record<string, unknown>;
+  fields: string[];
+}
+
+/**
+ * The settings write a save makes, or null when nothing changed (v0.40.0; until then every save with any change
+ * replaced the whole document). Each changed field is written at its own path, so its stored value is replaced, a
+ * cleared one is deleted, and one this page did not change is left as another tab may have stored it. `projectPrefs`
+ * is written per project: a move in any tab adds entries to it, and writing or deleting the map would remove them.
+ *
+ * `prev` is compared as the page shows it (shownUserSettings): where the account holds no value, with the page's
+ * initial one. So a page's defaults are never written over another tab's values.
+ */
+export function settingsWrite(prev: AppData, curr: AppData): SettingsWrite | null {
+  const before = shownUserSettings(prev) as unknown as Record<string, unknown>;
+  const after = shownUserSettings(curr) as unknown as Record<string, unknown>;
+  const data: Record<string, unknown> = {};
+  const fields: string[] = [];
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+  Object.keys({ ...before, ...after }).forEach((key) => {
+    if (key === 'projectPrefs' || same(before[key], after[key])) return;
+    data[key] = after[key] === undefined ? deleteField() : after[key];
+    fields.push(key);
+  });
+
+  const prefsBefore = prev.projectPrefs ?? {};
+  const prefsAfter = curr.projectPrefs ?? {};
+  const entries: Record<string, unknown> = {};
+  Object.keys({ ...prefsBefore, ...prefsAfter }).forEach((id) => {
+    if (same(prefsBefore[id], prefsAfter[id])) return;
+    entries[id] = prefsAfter[id] === undefined ? deleteField() : prefsAfter[id];
+    fields.push(`projectPrefs.${id}`); // an id has no dot (sanitizeId)
+  });
+  if (Object.keys(entries).length > 0) data.projectPrefs = entries;
+
+  if (fields.length === 0) return null;
+  return { data: { ...data, schemaVersion: 1 }, fields: [...fields, 'schemaVersion'] };
 }
 
 /**
@@ -80,7 +96,8 @@ interface Phase2 {
   skipped: ViewerSkip[];
 }
 
-function contentChanged(prev: Project, curr: Project): boolean {
+/** Whether a project's own content differs: its name, finish date, work week or legend labels. */
+export function projectContentChanged(prev: Project, curr: Project): boolean {
   return (
     prev.name !== curr.name ||
     prev.finishDate !== curr.finishDate ||
@@ -159,7 +176,7 @@ interface ExistingPlan {
 /** Null when nothing about the project changed. */
 function planExisting(ctx: Phase2, project: Project, index: number): ExistingPlan | null {
   const prevIndex = ctx.prev.projects.findIndex(p => p.id === project.id);
-  const changed = contentChanged(ctx.prev.projects[prevIndex], project);
+  const changed = projectContentChanged(ctx.prev.projects[prevIndex], project);
   const metaChanged = changed || prevIndex !== index;
   const releases = releaseWrites(ctx.prev, ctx.data, project.id);
   if (!metaChanged && releases.sets.length === 0 && releases.deletes.length === 0) return null;
@@ -242,9 +259,8 @@ async function runPhase2(
     if (!currProjectIdSet.has(id)) tx.delete(doc(db, `ganttapp_projects/${id}`));
   });
 
-  if (settingsChanged(prev, data)) {
-    tx.set(doc(db, `ganttapp_settings/${uid}`), appDataToUserSettings(data));
-  }
+  const settings = settingsWrite(prev, data);
+  if (settings) tx.set(doc(db, `ganttapp_settings/${uid}`), settings.data, { mergeFields: settings.fields });
   return ctx.skipped;
 }
 

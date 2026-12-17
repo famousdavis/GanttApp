@@ -4,12 +4,8 @@
 
 // What the app says, and throws, while a cloud session's data has not loaded.
 // Until a load from the cloud has succeeded there is nothing to save against:
-// saves are refused and reported once, under Settings -> Storage, and the
+// saves are refused, the page says it could not reach the account, and the
 // actions that write snapshots are refused with their own message.
-
-/** Reported through onSaveResult when the first cloud load fails. */
-export const CLOUD_LOAD_FAILED_MESSAGE =
-  'Your cloud data did not load, so changes are not being saved. Reload the page to try again.';
 
 /** The reason given when an action is refused for the same cause. */
 export const CLOUD_DATA_NOT_LOADED_MESSAGE =
@@ -23,6 +19,19 @@ export class CloudDataNotLoadedError extends Error {
   constructor() {
     super(CLOUD_DATA_NOT_LOADED_MESSAGE);
     this.name = 'CloudDataNotLoadedError';
+  }
+}
+
+/**
+ * A cloud write was still under way when its account session ended. Its
+ * Firestore instance is ended too, so the write never settles by itself. The
+ * code is the one an unreachable service has, so the alerts say that.
+ */
+export class SessionEndedError extends Error {
+  readonly code = 'unavailable';
+  constructor() {
+    super('The account session ended.');
+    this.name = 'SessionEndedError';
   }
 }
 

@@ -45,6 +45,7 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 afterEach(() => {
+  vi.useRealTimers(); // a test that failed half way must not stop the next one's clock
   cleanup();
   vi.restoreAllMocks();
 });

@@ -66,8 +66,12 @@ export interface GanttStorageService {
    */
   saveSnapshots(snapshots: Snapshot[]): Promise<void>;
 
-  /** Add these snapshots and change no other. Cloud: throws as saveSnapshots does. */
-  addSnapshots(snapshots: Snapshot[]): Promise<void>;
+  /**
+   * Add or replace these snapshots, remove those, and change no other. Cloud:
+   * throws as saveSnapshots does. A removed one whose project is leaving the
+   * account with the same change is left there, unseen.
+   */
+  changeSnapshots(add: Snapshot[], remove?: Snapshot[]): Promise<void>;
 
   /**
    * Add a snapshot. Returns updated list on success, null if limit exceeded.

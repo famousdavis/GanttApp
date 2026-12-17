@@ -11,24 +11,27 @@ import {
 } from '../../../lib/spert-account';
 import { INVITE_CLAIM_SETTLED_EVENT } from '../../../lib/invite-claim-event';
 import { withMovedProject, type CloudGanttStorageService } from '../../../shared/storage/firestore-gantt-storage-service';
+import { canonical } from '../../../shared/utils/canonical';
 import { DEFAULT_WORK_DAYS } from '../../../shared/utils/validation';
-import { addHeldToBrowser, readBrowserItem, readBrowserProjects, removeBrowserItem } from './browserStore';
-import { holdLanded, isCounted, listCandidates, type Candidate } from './candidates';
-import { canonical, fingerprint, type Item } from './content';
+import { addHeldToBrowser, browserReadable, readBrowserItem, readBrowserProjects, removeBrowserItem } from './browserStore';
+import { holdLanded, isCounted, listCandidates, movedBefore, type Candidate } from './candidates';
+import { fingerprint, type Item } from './content';
 import { takeSettle, type Settle } from './controller';
-import { heldFor, readHold } from './holds';
-import { INVITE_TOKEN_KEY, KEYS, readKey, removeKey } from './keys';
+import { heldFor, itemOf, readHold } from './holds';
+import { INVITE_TOKEN_KEY, KEYS, readKey, removeKey, writeKey } from './keys';
 import { holdClosing, ifNotClosing, withAccountLock } from './locks';
 import { accountHas, codeOf, completeMove, isUnreachable, newRecord, readAccountSettings } from './move';
 import { pageData } from './pageBridge';
 import {
-  countMoved, dismiss, readRecord, recordsFor, removeRecord, writeRecord, type UploadRecord,
+  countMoved, dismiss, readRecord, recordsFor, removeRecord, removeSent, writeRecord, type UploadRecord,
 } from './records';
 import { currentSessionEnd } from './sessionEnd';
 import { accountService } from './storageHolder';
 
 /** How long a move waits for the saves already under way, and "Moving…" for the account's list to be read again. */
 const MOVE_WAIT_MS = 10_000;
+/** How long Close waits for the account to show a moved project before it leaves the copy here to the next visit. */
+const CLOSE_WAIT_MS = 10_000;
 
 export interface MoveResult {
   moved: string[];
@@ -48,10 +51,12 @@ export interface Offer {
 export interface AccountState {
   candidates: Candidate[];
   offer: Offer;
+  /** A move is writing, one finished from an earlier visit included: nothing may be imported meanwhile. */
+  moveRunning: boolean;
 }
 
 const CLOSED: Offer = { open: false, firstVisit: false, moving: false, result: null };
-const NONE: AccountState = { candidates: [], offer: CLOSED };
+const NONE: AccountState = { candidates: [], offer: CLOSED, moveRunning: false };
 
 let state: AccountState = NONE;
 const listeners = new Set<() => void>();
@@ -102,19 +107,24 @@ export function dismissCounted(uid: string): void {
 
 const isHold = (id: string): boolean => readHold(id) !== null;
 
-/** Takes a moved project's copy out of this browser, once the server has shown the account's. */
+/**
+ * Takes a moved project's copy out of this browser, once the server has shown the account's. With no answer, the copy
+ * and its record both stay: with no record nothing would ever take the copy away, or say that it is still here.
+ */
 async function finishOne(uid: string, id: string, record: UploadRecord, ended: Promise<void>): Promise<void> {
-  let there = false;
+  let there: boolean;
   try {
-    there = await accountHas(record.accountId, ended);
+    there = await accountHas(record.accountId, ended, CLOSE_WAIT_MS);
   } catch (e) {
-    console.error('[account] a moved project could not be checked, so its copy stays here:', codeOf(e));
+    console.error('[account] a moved project could not be checked, so its copy stays here until the next visit:', codeOf(e));
+    return;
   }
-  if (there && isHold(id)) {
+  if (!there) {
+    removeSent(uid, record.accountId); // deleted from the account since: the project here can be moved again
+  } else if (isHold(id)) {
     const held = readSource({ id, kind: 'unsent' });
     if (held && fingerprint(held) === record.fp) removeKey(id);
-  }
-  else if (there) {
+  } else {
     const outcome = removeBrowserItem(id, record.fp);
     if (outcome === 'removed') countMoved();
     if (outcome === 'refused') return; // the next settle tries again
@@ -127,11 +137,12 @@ function keepOne(uid: string, id: string, record: UploadRecord): void {
   const kept: UploadRecord = { ...record, state: 'kept' };
   if (held) {
     const browserId = crypto.randomUUID();
+    const raw = readKey(id) ?? '';
+    removeKey(id); // first: the copy needs its room
     if (addHeldToBrowser(held, browserId)) {
       const copy = readBrowserItem(browserId);
       if (copy) writeRecord(uid, browserId, { ...kept, fp: fingerprint(copy) });
-      removeKey(id);
-    }
+    } else writeKey(id, raw);
     removeRecord(uid, id);
     return;
   }
@@ -143,14 +154,15 @@ function keepOne(uid: string, id: string, record: UploadRecord): void {
 export async function closeResult(uid: string, keep: boolean): Promise<void> {
   const service = accountService();
   const ended = currentSessionEnd();
-  for (let i = 0; i < open.length; i++) {
-    const { id, record } = open[i];
+  const closing = open;
+  open = [];
+  patch({ offer: CLOSED }); // the dialog does not wait for the account
+  await Promise.all(closing.map(async ({ id, record, release }) => {
     if (keep) keepOne(uid, id, record);
     else await finishOne(uid, id, record, ended);
-  }
-  letGo();
-  patch({ offer: CLOSED });
-  if (service) refresh(uid, service);
+    release();
+  }));
+  if (service && accountService() === service) refresh(uid, service);
 }
 
 // ── Moving ─────────────────────────────────────────────────────────────────
@@ -158,7 +170,22 @@ export async function closeResult(uid: string, keep: boolean): Promise<void> {
 function readSource(c: Pick<Candidate, 'id' | 'kind'>): Item | null {
   if (c.kind === 'browser') return readBrowserItem(c.id);
   const held = readHold(c.id);
-  return held && { project: held.project, releases: held.releases, snapshots: [], ...(held.pref && { pref: held.pref }) };
+  return held && itemOf(held);
+}
+
+/** Its stored value is still here, and cannot be read: not one that another tab has moved or removed. */
+const unreadable = (c: Candidate): boolean => (c.kind === 'browser' ? !browserReadable() : readKey(c.id) !== null);
+
+/**
+ * Another tab has moved it, or is moving it, since this page listed it: it has a record, or a finished move sent
+ * exactly this. Judged under the account's lock. A copy kept by choice and edited since is new work.
+ */
+function movedElsewhere(uid: string, service: CloudGanttStorageService, c: Candidate, item: Item): boolean {
+  const earlier = readRecord(uid, c.id);
+  if (earlier) return earlier.state !== 'kept' || earlier.fp === fingerprint(item);
+  const rows = service.accountRows();
+  const heldAt = c.kind === 'unsent' ? Date.parse(readHold(c.id)?.at ?? '') : 0;
+  return !!rows && movedBefore(uid, item, rows, heldAt);
 }
 
 const week = (days: number[] | undefined): string =>
@@ -190,11 +217,9 @@ async function moveTickedOne(
     result.failed.push({ name: c.name, reason });
     return 'next';
   };
-  // Read again under the lock: another tab may have moved it since it was listed.
-  const earlier = readRecord(uid, c.id);
-  if (earlier && earlier.state !== 'kept') return fail(REASON_FAILED);
   const item = readSource(c);
-  if (!item) return fail(REASON_UNREADABLE);
+  if (!item && unreadable(c)) return fail(REASON_UNREADABLE);
+  if (!item || movedElsewhere(uid, service, c, item)) return 'next'; // left out of the count
   const record = newRecord(item, service.takeNextOrder(), carriedWeek(c, item, accountDays));
   if (!writeRecord(uid, c.id, record)) return fail(REASON_FAILED);
   try {
@@ -212,6 +237,22 @@ async function moveTickedOne(
   }
 }
 
+/**
+ * Runs `step` with every save of the page held, so none is sent from a page that does not show the moved project yet.
+ * A reload under way ends first, and no import or reload starts meanwhile.
+ */
+async function whileMoving<T>(service: CloudGanttStorageService, step: () => Promise<T>): Promise<T> {
+  patch({ moveRunning: true });
+  try {
+    await pageData()?.whenNotReading();
+    await service.beginMove(MOVE_WAIT_MS);
+    return await step();
+  } finally {
+    service.finishMove();
+    patch({ moveRunning: false });
+  }
+}
+
 /** Moves the ticked projects, one at a time. Every save of the page waits until the last one is written. */
 export async function moveTicked(uid: string, ids: string[]): Promise<void> {
   const service = accountService();
@@ -224,17 +265,15 @@ export async function moveTicked(uid: string, ids: string[]): Promise<void> {
   await withAccountLock(uid, async () => {
     let next = 0;
     try {
-      await pageData()?.whenNotReading();
-      await service.beginMove(MOVE_WAIT_MS);
-      const settings = await readAccountSettings(uid, ended);
-      for (; next < ticked.length && reachable; next++) {
-        reachable = (await moveTickedOne(uid, service, ticked[next], settings?.globalWorkDays, ended, result)) === 'next';
-      }
+      await whileMoving(service, async () => {
+        const settings = await readAccountSettings(uid, ended);
+        for (; next < ticked.length && reachable; next++) {
+          reachable = (await moveTickedOne(uid, service, ticked[next], settings?.globalWorkDays, ended, result)) === 'next';
+        }
+      });
     } catch (e) {
       console.error('[account] the move could not start:', codeOf(e));
       reachable = false;
-    } finally {
-      service.finishMove();
     }
     ticked.slice(next).forEach((c) => result.failed.push({ name: c.name, reason: REASON_UNREACHABLE }));
   });
@@ -243,7 +282,11 @@ export async function moveTicked(uid: string, ids: string[]): Promise<void> {
     if (reachable) await Promise.race([reloaded, ended, new Promise((r) => { setTimeout(r, MOVE_WAIT_MS); })]);
   }
   if (accountService() !== service) return letGo();
-  patch({ offer: { ...state.offer, moving: false, result } });
+  refresh(uid, service);
+  // Everything ticked had been moved in another tab: there is no result to show, only the list as it is now.
+  const nothing = result.moved.length + result.failed.length === 0;
+  if (nothing && state.candidates.length === 0) return closeOffer();
+  patch({ offer: { ...state.offer, moving: false, result: nothing ? null : result } });
 }
 
 // ── At a settle ────────────────────────────────────────────────────────────
@@ -256,16 +299,15 @@ async function resume(
   // If nothing of it reached the account, start again only with what the person chose.
   const unchanged = !!item && fingerprint(item) === record.fp;
   try {
-    await service.beginMove(MOVE_WAIT_MS);
-    const done = await moveOne(uid, service, id, record, item, ended, unchanged);
-    writeRecord(uid, id, done.record);
-    await finishOne(uid, id, done.record, ended);
+    await whileMoving(service, async () => {
+      const done = await moveOne(uid, service, id, record, item, ended, unchanged);
+      writeRecord(uid, id, done.record);
+      await finishOne(uid, id, done.record, ended);
+    });
     return true;
   } catch (e) {
     console.error('[account] an unfinished move was not completed:', codeOf(e));
     return false;
-  } finally {
-    service.finishMove();
   }
 }
 

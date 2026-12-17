@@ -91,6 +91,9 @@ export function useProjects() {
   const [projectFinishDate, setProjectFinishDate] = useState('');
   const [projectWorkDays, setProjectWorkDays] = useState<number[] | undefined>(undefined);
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
+  // The project as the edit form opened with it. A reload no longer closes the
+  // form (v0.40.0), so what it shows can be older than the project.
+  const [openedWith, setOpenedWith] = useState<Project | null>(null);
 
   const addProject = (selectedProjectId: string, setSelectedProjectId: (id: string) => void) => {
     if (!projectName.trim()) return;
@@ -113,20 +116,18 @@ export function useProjects() {
 
   const updateProject = () => {
     if (!projectName.trim() || !editingProjectId) return;
-    const newData = {
-      ...data,
-      projects: data.projects.map(p =>
-        p.id === editingProjectId ? {
-          ...p,
-          name: sanitizeString(projectName),
-          ...(projectFinishDate ? { finishDate: projectFinishDate } : { finishDate: undefined }),
-          ...(projectWorkDays && projectWorkDays.length > 0
-            ? { workDays: projectWorkDays }
-            : { workDays: undefined })
-        } : p
-      )
+    // Only what was changed in the form: writing the rest as the form opened
+    // with it would undo a newer value that arrived meanwhile.
+    const changes: Partial<Project> = {
+      ...(projectName !== openedWith?.name && { name: sanitizeString(projectName) }),
+      ...(projectFinishDate !== (openedWith?.finishDate ?? '') && { finishDate: projectFinishDate || undefined }),
+      ...(projectWorkDays !== openedWith?.workDays && {
+        workDays: projectWorkDays && projectWorkDays.length > 0 ? projectWorkDays : undefined,
+      }),
     };
-    updateData(newData);
+    if (Object.keys(changes).length > 0) {
+      updateData({ ...data, projects: data.projects.map(p => (p.id === editingProjectId ? { ...p, ...changes } : p)) });
+    }
     setProjectName('');
     setProjectFinishDate('');
     setProjectWorkDays(undefined);
@@ -215,6 +216,7 @@ export function useProjects() {
     setProjectName(project.name);
     setProjectFinishDate(project.finishDate || '');
     setProjectWorkDays(project.workDays);
+    setOpenedWith(project);
     setEditingProjectId(project.id);
   };
 
@@ -233,8 +235,8 @@ export function useProjects() {
    * Selection stays on the original project (no setSelectedProjectId parameter).
    * The user does not lose their place — the clone simply appears below.
    *
-   * Snapshot block uses storage.saveSnapshots([...existing, ...cloned]) — single
-   * batched write. Avoids the Promise.all race that calling addSnapshot in a loop
+   * Snapshot block uses storage.changeSnapshots(cloned) — a single batched write
+   * that adds the copies and touches no other snapshot. Avoids the Promise.all race that calling addSnapshot in a loop
    * would cause on the cloud implementation. If cloning would exceed the
    * MAX_SNAPSHOTS_TOTAL workspace cap, the project + releases still clone but
    * snapshots are skipped with a user-facing alert.
@@ -295,9 +297,9 @@ export function useProjects() {
       { color: projectPrefOf(data.projectPrefs, projectId).color },
     ));
 
-    // Snapshot block: load existing, build cloned, write all in one batch.
-    // Strict: the write replaces every snapshot with this list, so a list
-    // missing anything would delete it. The copy and its releases stay.
+    // Snapshot block: load existing, build cloned, add them in one batch.
+    // Strict: a list missing anything would make a copy that lacks it, with no
+    // message. The copy and its releases stay.
     let allSnapshots: Snapshot[];
     try {
       allSnapshots = await storage.loadSnapshotsStrict();
@@ -326,7 +328,7 @@ export function useProjects() {
     // v0.28.10: the project and its releases are already committed above, so
     // only the snapshot copy can fail here. Name that precisely.
     try {
-      await storage.addSnapshots(clonedSnapshots);
+      await storage.changeSnapshots(clonedSnapshots);
     } catch (error) {
       console.error('Failed to copy snapshots to cloned project:', error);
       alert(snapshotsNotCopiedText(error));

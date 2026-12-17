@@ -54,11 +54,18 @@ export function idsWithState(state: UploadRecord['state']): Set<string> {
   return ids;
 }
 
-/** What finished moves sent, for ever: an older tab can bring a moved project back, and it must not be offered as new. */
+/**
+ * What finished moves sent: an older tab can bring a moved project back, and it must not be offered as new. Kept until
+ * the server shows that the account no longer has the project.
+ */
 export interface Sent { core: string; accountId: string; at: number }
 export const readSent = (uid: string): Sent[] => readJson<Sent[]>(sentKey(uid)) ?? [];
 export function addSent(uid: string, sent: Sent): void {
   writeKey(sentKey(uid), JSON.stringify([...readSent(uid).filter((s) => s.accountId !== sent.accountId), sent]));
+}
+
+export function removeSent(uid: string, accountId: string): void {
+  writeKey(sentKey(uid), JSON.stringify(readSent(uid).filter((s) => s.accountId !== accountId)));
 }
 
 export const readDismissed = (uid: string): string[] => readJson<string[]>(dismissedKey(uid)) ?? [];

@@ -29,9 +29,12 @@ export interface UnsentQuestion {
   room: number | null;
 }
 
-/** A notice about how the last session ended (§8.2, §8.3). */
+/**
+ * A notice about how the last session ended (§8.2, §8.3), or, `evicted`, about unsent changes to a project that another
+ * device deleted or took away.
+ */
 export interface EndNotice {
-  kind: 'terms' | 'elsewhere' | 'choice';
+  kind: 'terms' | 'elsewhere' | 'choice' | 'evicted';
   held: boolean;
   lost: boolean;
 }

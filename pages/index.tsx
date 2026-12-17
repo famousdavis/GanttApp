@@ -346,6 +346,7 @@ function AppContent() {
                   onProjectDragOver={handleProjectDragOver}
                   onProjectDragEnd={handleProjectDragEnd}
                   onReplaceSnapshots={snapshotState.replaceAllSnapshots}
+                  onChangeSnapshots={snapshotState.changeSnapshots}
                   onSampleLoaded={handleSampleLoaded}
                   onAnnounce={setAnnouncement}
                 />

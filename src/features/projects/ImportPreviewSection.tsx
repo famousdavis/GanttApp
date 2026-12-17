@@ -16,6 +16,8 @@ interface ImportPreviewSectionProps {
   decisions: Map<string, ConflictAction>;
   mode: 'merge' | 'replace-all';
   applying: boolean;
+  /** The account is being read again, or a move runs: Merge and Replace All wait for it. */
+  waiting?: boolean;
   idPrefix: string;
   colors: ThemeColors;
   onModeChange: (mode: 'merge' | 'replace-all') => void;
@@ -66,6 +68,7 @@ export function ImportPreviewSection({
   decisions,
   mode,
   applying,
+  waiting = false,
   idPrefix,
   colors,
   onModeChange,
@@ -329,9 +332,9 @@ export function ImportPreviewSection({
           <button
             type="button"
             onClick={onRequestReplaceAll}
-            disabled={applying}
+            disabled={applying || waiting}
             aria-busy={applying}
-            style={dangerButtonStyle(!applying)}
+            style={dangerButtonStyle(!(applying || waiting))}
           >
             Replace All Data
           </button>
@@ -339,9 +342,9 @@ export function ImportPreviewSection({
           <button
             type="button"
             onClick={onConfirm}
-            disabled={applying}
+            disabled={applying || waiting}
             aria-busy={applying}
-            style={primaryButtonStyle(!applying)}
+            style={primaryButtonStyle(!(applying || waiting))}
           >
             {isModeToggleable ? 'Confirm Merge' : 'Confirm Import'}
           </button>

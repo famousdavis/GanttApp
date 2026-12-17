@@ -16,6 +16,7 @@ import {
   appendChangeLogEntry,
 } from '../utils/firestore-converters';
 import { shownUserSettings } from '../utils/page-settings';
+import { sameValue } from '../utils/canonical';
 
 /** Compare two releases to detect structural changes. */
 export function releaseChanged(prev: Release | undefined, curr: Release): boolean {
@@ -40,7 +41,8 @@ export interface SettingsWrite {
 /**
  * The settings write a save makes, or null when nothing changed (v0.40.0; until then every save with any change
  * replaced the whole document). Each changed field is written at its own path, so its stored value is replaced, a
- * cleared one is deleted, and one this page did not change is left as another tab may have stored it. `projectPrefs`
+ * cleared one is deleted, and one this page did not change is left as another tab may have stored it: compared with
+ * its keys sorted, because the page rebuilds a map in an order of its own. `projectPrefs`
  * is written per project: a move in any tab adds entries to it, and writing or deleting the map would remove them.
  *
  * `prev` is compared as the page shows it (shownUserSettings): where the account holds no value, with the page's
@@ -51,10 +53,9 @@ export function settingsWrite(prev: AppData, curr: AppData): SettingsWrite | nul
   const after = shownUserSettings(curr) as unknown as Record<string, unknown>;
   const data: Record<string, unknown> = {};
   const fields: string[] = [];
-  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
   Object.keys({ ...before, ...after }).forEach((key) => {
-    if (key === 'projectPrefs' || same(before[key], after[key])) return;
+    if (key === 'projectPrefs' || sameValue(before[key], after[key])) return;
     data[key] = after[key] === undefined ? deleteField() : after[key];
     fields.push(key);
   });
@@ -63,7 +64,7 @@ export function settingsWrite(prev: AppData, curr: AppData): SettingsWrite | nul
   const prefsAfter = curr.projectPrefs ?? {};
   const entries: Record<string, unknown> = {};
   Object.keys({ ...prefsBefore, ...prefsAfter }).forEach((id) => {
-    if (same(prefsBefore[id], prefsAfter[id])) return;
+    if (sameValue(prefsBefore[id], prefsAfter[id])) return;
     entries[id] = prefsAfter[id] === undefined ? deleteField() : prefsAfter[id];
     fields.push(`projectPrefs.${id}`); // an id has no dot (sanitizeId)
   });
@@ -101,8 +102,8 @@ export function projectContentChanged(prev: Project, curr: Project): boolean {
   return (
     prev.name !== curr.name ||
     prev.finishDate !== curr.finishDate ||
-    JSON.stringify(prev.workDays) !== JSON.stringify(curr.workDays) ||
-    JSON.stringify(prev.legendLabels) !== JSON.stringify(curr.legendLabels)
+    !sameValue(prev.workDays, curr.workDays) ||
+    !sameValue(prev.legendLabels, curr.legendLabels)
   );
 }
 
@@ -217,6 +218,26 @@ function writeExistingProject(ctx: Phase2, plan: ExistingPlan, existingMeta: Fir
 }
 
 /**
+ * Of the projects this page deleted, those the account still holds. One it no
+ * longer holds was deleted elsewhere first, or this user was removed: the
+ * rules refuse to read it, and would refuse its delete and with it the whole
+ * save, every later one too. Its listener stopped when it left the page, so no
+ * refusal there would say so. No delete is sent for it, and it leaves the
+ * baseline with this save.
+ */
+async function stillHeld(tx: Transaction, db: Firestore, removed: Project[]): Promise<string[]> {
+  const held = await Promise.all(removed.map(async ({ id }) => {
+    try {
+      return (await tx.get(doc(db, `ganttapp_projects/${id}`))).exists() ? id : null;
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === 'permission-denied') return null;
+      throw error;
+    }
+  }));
+  return held.filter((id): id is string => id !== null);
+}
+
+/**
  * Phase 2, run as one transaction, so each project document it updates is
  * the one the server holds when the write lands: a change made meanwhile by
  * anyone (another device, the project's owner, the admin tool) makes
@@ -241,6 +262,8 @@ async function runPhase2(
     const snap = await tx.get(doc(db, `ganttapp_projects/${plan.project.id}`));
     return snap.exists() ? (snap.data() as FirestoreProjectMeta) : null;
   }));
+  const currProjectIdSet = new Set(data.projects.map(p => p.id));
+  const toDelete = await stillHeld(tx, db, prev.projects.filter(p => !currProjectIdSet.has(p.id)));
 
   data.projects.forEach((project, index) => {
     const plan = plans[index];
@@ -249,14 +272,13 @@ async function runPhase2(
     else if (plan) writeExistingProject(ctx, plan, metas[index]);
   });
 
-  const currProjectIdSet = new Set(data.projects.map(p => p.id));
-  prev.projects.forEach(({ id }) => {
+  toDelete.forEach((id) => {
     // Subcollections (releases, snapshots) are not deleted with the
     // document: they become orphaned but harmless. deleteProject (useProjects)
     // removes the snapshots itself, before the project leaves the data,
     // because the rules refuse a snapshot delete once this document is gone
     // (v0.39.1).
-    if (!currProjectIdSet.has(id)) tx.delete(doc(db, `ganttapp_projects/${id}`));
+    tx.delete(doc(db, `ganttapp_projects/${id}`));
   });
 
   const settings = settingsWrite(prev, data);

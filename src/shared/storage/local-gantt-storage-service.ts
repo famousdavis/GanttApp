@@ -94,8 +94,9 @@ export class LocalGanttStorageService implements GanttStorageService {
     await this.driver.save(SNAPSHOTS_KEY, snapshots);
   }
 
-  async addSnapshots(snapshots: Snapshot[]): Promise<void> {
-    await this.saveSnapshots([...(await this.loadSnapshots()), ...snapshots]);
+  async changeSnapshots(add: Snapshot[], remove: Snapshot[] = []): Promise<void> {
+    const out = new Set([...add, ...remove].map(s => s.id));
+    await this.saveSnapshots([...(await this.loadSnapshots()).filter(s => !out.has(s.id)), ...add]);
   }
 
   async addSnapshot(snapshot: Snapshot): Promise<Snapshot[] | null> {

@@ -20,7 +20,7 @@ import { isCounted } from '../lib/candidates';
 import { dismissCounted, reviewCandidates, useAccountState } from '../lib/phase';
 import { clearMovedLine, readMovedLine } from '../lib/records';
 import { patchSession, useSession, type EndNotice } from '../lib/sessionStore';
-import { GA_WORDS } from '../lib/words';
+import { EVICTION_LOST_TEXT, GA_WORDS } from '../lib/words';
 import { buttonStyle } from './AccountModal';
 import { Segments } from './Segments';
 
@@ -34,11 +34,14 @@ function Notice({ variant, onGotIt, children }: { variant: 'info' | 'caution'; o
 }
 
 function endText({ kind, held, lost }: EndNotice): string {
-  const first = { terms: termsSignOutNotice(GA_WORDS), elsewhere: signedOutElsewhereNotice(GA_WORDS), choice: '' }[kind];
+  const first = { terms: termsSignOutNotice(GA_WORDS), elsewhere: signedOutElsewhereNotice(GA_WORDS), choice: '', evicted: EVICTION_LOST_TEXT }[kind];
   return [first, held ? UNSENT_KEPT_ADDENDUM : '', lost ? UNSENT_LOST_ADDENDUM : ''].filter(Boolean).join(' ');
 }
 
-/** How the last session ended, when this page did not end it by choice, or when something could not be kept. */
+/**
+ * How the last session ended, when this page did not end it by choice, or when something could not be kept. Also, while
+ * signed in, that changes went with a project this person no longer has.
+ */
 export function SessionEndNotice() {
   const { notice } = useSession();
   if (!notice) return null;

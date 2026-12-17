@@ -5,7 +5,7 @@
 // GanttApp's words for the account module (ACCOUNT-CONTRACT §13), and the account sentences only GanttApp says. William
 // approved every one of these on 2026-12-17; a change goes back to him.
 
-import { markSegments, pluralNoun, type AppWords, type Segments } from '../../../lib/spert-account';
+import { UNSENT_LOST_ADDENDUM, markSegments, pluralNoun, type AppWords, type Segments } from '../../../lib/spert-account';
 
 export const GA_WORDS: AppWords = {
   title: 'GanttApp™', noun: 'project', nouns: 'projects', Nouns: 'Projects', dataPhrase: 'project planning data',
@@ -44,6 +44,12 @@ const CLAIM_REFUSED_MANY =
 
 /** The same, when the account has refused some of the person's changes again. */
 export const claimRefusedText = (n: number): Segments => markSegments(n === 1 ? CLAIM_REFUSED_ONE : CLAIM_REFUSED_MANY);
+
+/**
+ * A project deleted, or this person's access to it removed, on another device, while this page had unsent changes to
+ * it. PENDING-WORDS: the sentence is approved for two other notices; its use here waits for William.
+ */
+export const EVICTION_LOST_TEXT = UNSENT_LOST_ADDENDUM;
 
 /** The About page's third data paragraph. */
 export const ABOUT_HELD_TEXT =

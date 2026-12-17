@@ -8,21 +8,13 @@
 
 import type { Project, ProjectPref, Release } from '../../../shared/types/models';
 import type { Snapshot } from '../../../shared/types/snapshots';
+import { canonical } from '../../../shared/utils/canonical';
 
 export interface Item {
   project: Project;
   releases: Release[];
   snapshots: Snapshot[];
   pref?: ProjectPref;
-}
-
-/** JSON with every object's keys sorted and `undefined` left out. */
-export function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join()}]`;
-  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
-  const o = value as Record<string, unknown>;
-  const keys = Object.keys(o).filter((k) => o[k] !== undefined).sort();
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`).join()}}`;
 }
 
 const projectContent = (p: Project) => ({
@@ -78,6 +70,10 @@ export const snapshotFingerprint = (s: Snapshot): string => {
   const text = canonical(snapshotContent(s));
   return `${hash(text, 1)}.${hash(text, 2)}`;
 };
+
+/** Whether two projects have their releases in the same order. */
+export const sameReleaseOrder = (a: Pick<Item, 'releases'>, b: Pick<Item, 'releases'>): boolean =>
+  a.releases.map((r) => r.id).join() === b.releases.map((r) => r.id).join();
 
 /** Whether two projects say the same: their own fields and releases, whatever the order. For spotting an earlier upload. */
 export function sameProject(a: Pick<Item, 'project' | 'releases'>, b: Pick<Item, 'project' | 'releases'>): boolean {

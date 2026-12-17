@@ -9,7 +9,7 @@ import { useEffect } from 'react';
 import { useAppData } from '../../../context/AppDataContext';
 import { useStorage } from '../../../context/StorageContext';
 import { resetAccountState, runAccountPhase } from '../lib/phase';
-import { useSession } from '../lib/sessionStore';
+import { patchSession, useSession } from '../lib/sessionStore';
 import { AccountDialog } from './AccountDialog';
 import { MoveDialog } from './MoveDialog';
 
@@ -24,6 +24,14 @@ export function AccountSurfaces() {
     if (ready) void runAccountPhase(uid).catch((e) => console.error('[account] the account phase failed:', e instanceof Error ? e.message : 'unknown'));
   }, [ready, uid, storage]);
   useEffect(() => resetAccountState, [storage]);
+  // A project deleted, or taken away, on another device while this page had unsent changes to it.
+  useEffect(() => {
+    const onEvicted = (e: Event) => {
+      if ((e as CustomEvent<{ lost?: boolean }>).detail?.lost) patchSession({ notice: { kind: 'evicted', held: false, lost: false } });
+    };
+    window.addEventListener('ganttapp:project-revoked', onEvicted);
+    return () => window.removeEventListener('ganttapp:project-revoked', onEvicted);
+  }, []);
 
   return (
     <>

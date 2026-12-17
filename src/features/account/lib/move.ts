@@ -39,12 +39,12 @@ const isRefusal = (e: unknown): boolean => codeOf(e) === 'permission-denied' || 
 export const isUnreachable = (e: unknown): boolean => UNREACHABLE.has(codeOf(e));
 
 /** `work`, or an `unavailable` error once the session has ended or the step has taken too long. */
-export async function bounded<T>(work: Promise<T>, ended: Promise<void>): Promise<T> {
+export async function bounded<T>(work: Promise<T>, ended: Promise<void>, boundMs = STEP_BOUND_MS): Promise<T> {
   work.catch(() => {});
   let timer: ReturnType<typeof setTimeout> | undefined;
   const stop = new Promise<never>((_resolve, reject) => {
     const fail = () => reject(Object.assign(new Error('The account did not answer.'), { code: 'unavailable' }));
-    timer = setTimeout(fail, STEP_BOUND_MS);
+    timer = setTimeout(fail, boundMs);
     void ended.then(fail);
   });
   try {
@@ -57,9 +57,9 @@ export async function bounded<T>(work: Promise<T>, ended: Promise<void>): Promis
 const projectRef = (id: string): DocumentReference => doc(db!, `ganttapp_projects/${id}`);
 
 /** Whether the account holds it now. A refused read of an id this account minted means it is not there. */
-export async function accountHas(accountId: string, ended: Promise<void>): Promise<boolean> {
+export async function accountHas(accountId: string, ended: Promise<void>, boundMs?: number): Promise<boolean> {
   try {
-    return (await bounded(getDocFromServer(projectRef(accountId)), ended)).exists();
+    return (await bounded(getDocFromServer(projectRef(accountId)), ended, boundMs)).exists();
   } catch (e) {
     if (codeOf(e) === 'permission-denied') return false;
     throw e;
@@ -110,9 +110,16 @@ export function snapshotGroups(snapshots: SentSnapshot[]): SentSnapshot[][] {
   return out;
 }
 
-/** The batches of what the project holds, the same for a record every time: `chunk` counts them. */
+/**
+ * The batches of what the project holds, the same for a record every time: `chunk` counts them. A snapshot goes only as
+ * it was sent: one edited, deleted or unreadable here since is left out, the console names it, and this browser's copy
+ * of the project stays.
+ */
 function contentBatches(record: UploadRecord, snapshots: Snapshot[]): ((batch: WriteBatch) => void)[] {
   const base = `ganttapp_projects/${record.accountId}`;
+  const asSent = new Map(snapshots.map((s) => [`${s.id} ${snapshotFingerprint(s)}`, s] as [string, Snapshot]));
+  const missing = record.sent.snapshots.filter((s) => !asSent.has(`${s.id} ${s.fp}`)).map((s) => s.id);
+  if (missing.length > 0) console.error('[account] these snapshots could not be read as they were sent, and were not moved:', missing.join(', '));
   const releases = record.sent.releases.map((r, order) => ({ r, order }));
   return [
     ...groups(releases, RELEASES_PER_BATCH).map((group) => (batch: WriteBatch) => {
@@ -120,9 +127,8 @@ function contentBatches(record: UploadRecord, snapshots: Snapshot[]): ((batch: W
     }),
     ...snapshotGroups(record.sent.snapshots).map((group) => (batch: WriteBatch) => {
       group.forEach(({ id, fp }) => {
-        // Only as it was sent. One edited or deleted here since is left out, and then this browser's copy stays.
-        const s = snapshots.filter((x) => x.id === id)[0];
-        if (s && snapshotFingerprint(s) === fp) batch.set(doc(db!, `${base}/snapshots/${id}`), snapshotToFirestore(s));
+        const s = asSent.get(`${id} ${fp}`);
+        if (s) batch.set(doc(db!, `${base}/snapshots/${id}`), snapshotToFirestore(s));
       });
     }),
   ];

@@ -5,7 +5,7 @@
 // The one driver of every reload of the account (v0.40.0): an invitation's claim, a finished move, a resumed move.
 // Until v0.39.3 the claim had its own rule, which gave up after 10 s of a slow save and never tried again.
 //
-//   1. Wait until the service is settled (nothing queued or in flight, no move, no Leave), with no time limit. The page
+//   1. Wait until the service is settled (nothing queued or in flight, no move, Leave or import), with no time limit. The page
 //      works as usual meanwhile.
 //   2. Read, in place: `startRead` opens the hold (changes made from here are remade on the load) and runs the load.
 //   3. Applied: resolve whoever waits, then wait until the page has queued the result before looking for "settled" again;
@@ -23,7 +23,7 @@ export type ReadOutcome = 'applied' | 'kept' | 'failed';
 const FIRST_RETRY_MS = 2_000;
 const MAX_SPACING_MS = 60_000;
 
-type Cloud = Pick<CloudGanttStorageService, 'whenSettled' | 'onSaveLanded' | 'onServerReachable'>;
+type Cloud = Pick<CloudGanttStorageService, 'whenSettled' | 'isSettled' | 'onSaveLanded' | 'onServerReachable'>;
 
 export class ReloadDriver {
   private wanted = false;
@@ -106,6 +106,8 @@ export class ReloadDriver {
       while (this.wanted) {
         const settled = this.cloud.whenSettled ? await this.cloud.whenSettled(this.onRefused) : true;
         if (!settled || this.stopped) return;
+        // A move or an import may have begun since it answered.
+        if (this.cloud.isSettled?.() === false) continue;
         this.wanted = false;
         const outcome = await this.readOnce();
         if (this.stopped) return;

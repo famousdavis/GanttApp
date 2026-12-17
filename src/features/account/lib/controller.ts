@@ -27,7 +27,8 @@ import { currentSessionEnd, endSession, sessionGeneration } from './sessionEnd';
 import { getSession, patchSession, type SessionUser } from './sessionStore';
 import { accountService, setStorage, WaitingStorageService } from './storageHolder';
 import {
-  noteOwedRecord, removeAcceptance, removeOwedRecord, termsCheck, writeOwedRecord, writeProfiles,
+  acceptanceCurrent, noteOwedRecord, removeAcceptance, removeOwedRecord, storeAcceptance, termsCheck, writeOwedRecord,
+  writeProfiles,
 } from './terms';
 import { forgetTouched, takeTouched } from './touched';
 import { GA_WORDS } from './words';
@@ -66,6 +67,8 @@ let endingByUs = false;
 let continuedSignedOut = false;
 let popupOpen = false;
 let interactiveUid: string | null = null;
+/** The person who opened the sign-in window had agreed to the current Terms. Another tab can remove the stored record. */
+let agreedForWindow = false;
 let asking: Asking | null = null;
 let chain: Promise<void> = Promise.resolve();
 
@@ -166,11 +169,17 @@ async function endAccountSession(next: 'browser' | 'nextPerson', uid: string): P
   await ended;
 }
 
-/** Holds every project with an unsent change. `lost`: something could not be held. */
+/**
+ * Holds every project with an unsent change. `lost`: something could not be held. The holds of a question still open
+ * are replaced, not added to: the same change would be offered twice.
+ */
 function holdUnsent(uid: string): { held: number; lost: boolean } {
   pageData()?.commitFocusedField();
   const unsent = accountService()?.unsentChanges() ?? { projects: [], other: false };
-  const held = unsent.projects.filter((p) => hold(uid, p) !== null).length;
+  const earlier = new Map((asking?.holds ?? []).map((h) => [h.sourceId, h.key] as [string, string]));
+  const held = unsent.projects.filter((p) => hold(uid, p, earlier.get(p.project.id)) !== null).length;
+  unsent.projects.forEach((p) => earlier.delete(p.project.id));
+  earlier.forEach((key) => removeKey(key)); // landed since
   return { held, lost: unsent.other || held < unsent.projects.length };
 }
 
@@ -213,7 +222,7 @@ async function onNobody(ours: boolean): Promise<void> {
   showBrowser();
 }
 
-async function onPerson(u: User, interactive: boolean): Promise<void> {
+async function onPerson(u: User, interactive: boolean, agreed: boolean): Promise<void> {
   if (continuedSignedOut && !interactive) return signOutOfFirebase();
   continuedSignedOut = false;
   if (settled?.uid === u.uid) return;
@@ -223,6 +232,7 @@ async function onPerson(u: User, interactive: boolean): Promise<void> {
     clearInviteToken();
     await endAccountSession('nextPerson', before);
   }
+  if (agreed && !acceptanceCurrent()) storeAcceptance();
   const generation = sessionGeneration(); // after the change of person, which raised it
   const passed = await termsCheck(u, generation);
   if (sessionGeneration() !== generation) return;
@@ -234,9 +244,10 @@ async function onPerson(u: User, interactive: boolean): Promise<void> {
 export function onAuthReport(u: User | null): Promise<void> {
   const ours = endingByUs;
   const interactive = u !== null && (popupOpen || interactiveUid === u.uid);
+  const agreed = interactive && agreedForWindow;
   interactiveUid = null;
   chain = chain
-    .then(() => (u ? onPerson(u, interactive) : onNobody(ours)))
+    .then(() => (u ? onPerson(u, interactive, agreed) : onNobody(ours)))
     .catch((e) => console.error('[account] handling a sign-in or sign-out failed:', codeOf(e)));
   return chain;
 }
@@ -251,6 +262,7 @@ export async function signInWith(provider: Provider): Promise<SignInFailure | nu
   p.setCustomParameters({ prompt: 'select_account' });
   patchSession({ signingIn: provider, setupFailed: false });
   popupOpen = true;
+  agreedForWindow = acceptanceCurrent();
   try {
     const { user } = await signInWithPopup(auth, p);
     if (settled?.uid !== user.uid) interactiveUid = user.uid;
@@ -335,7 +347,8 @@ export async function answerUnsent(choice: UnsentChoice): Promise<void> {
 /** §9.1: past 8 s of checking. Auth's own answer decides, not the click; the invitation is kept. */
 export async function continueWithoutSigningIn(): Promise<void> {
   continuedSignedOut = true;
-  patchSession({ signingOut: true });
+  // "Loading..." until auth has answered: a stored session can take it 30 s.
+  patchSession({ signingOut: true, restoreTimedOut: false });
   let uid: string | null = null;
   try {
     await auth?.authStateReady();
@@ -365,6 +378,7 @@ export function resetControllerForTests(): void {
   continuedSignedOut = false;
   popupOpen = false;
   interactiveUid = null;
+  agreedForWindow = false;
   asking = null;
   chain = Promise.resolve();
 }

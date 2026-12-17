@@ -23,7 +23,7 @@ export class WaitingStorageService implements GanttStorageService {
   async loadSnapshots(): Promise<Snapshot[]> { return []; }
   async loadSnapshotsStrict(): Promise<Snapshot[]> { return []; }
   async saveSnapshots(): Promise<void> {}
-  async addSnapshots(): Promise<void> {}
+  async changeSnapshots(): Promise<void> {}
   async addSnapshot(): Promise<Snapshot[] | null> { return []; }
   async deleteSnapshot(): Promise<Snapshot[]> { return []; }
   async deleteSnapshotsForProject(): Promise<Snapshot[]> { return []; }

@@ -59,6 +59,9 @@ export function readBrowserProjects(): BrowserProjects {
   };
 }
 
+/** Whether this browser's projects can be read, or there are none. */
+export const browserReadable = (): boolean => readKey(APP_DATA_KEY) === null || readRaw().data !== null;
+
 export function readBrowserItem(id: string): Item | null {
   return readBrowserProjects().items.filter((i) => i.project.id === id)[0] ?? null;
 }

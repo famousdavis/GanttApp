@@ -37,6 +37,8 @@ interface AppDataContextType {
   /** v0.40.0: signed in, and the account's first load failed (ACCOUNT-CONTRACT §9.4). Retried by itself. */
   unreachable: boolean;
   retryLoad: () => void;
+  /** v0.40.0: an import starts. Null while the account is being read again or a move runs: it must wait for those. */
+  beginImport: () => ImportRun | null;
   /** v0.40.0: rises each time a reload has been applied, for what is loaded beside the data (the snapshots). */
   loadEpoch: number;
   /** v0.40.0: an accepted invitation's project is not in the list yet; `refused`: a change the account refuses is why. */
@@ -99,6 +101,13 @@ interface AppDataContextType {
 const AppDataContext = createContext<AppDataContextType | undefined>(undefined);
 
 const EMPTY: AppData = { projects: [], releases: [] };
+
+/** An import under way (v0.40.0): a reload of the account and a move wait until `end`. */
+export interface ImportRun {
+  /** The page's data now, for a step that has waited. */
+  latest: () => AppData;
+  end: () => void;
+}
 
 /** §9.4: how often a first load that failed is tried again by itself. */
 const UNREACHABLE_RETRY_MS = 15_000;
@@ -457,6 +466,13 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     saveTo(storage, newData);
   };
 
+  const beginImport = useCallback((): ImportRun | null => {
+    if (holdRef.current) return null;
+    const cloud = cloudOf(storage);
+    const end = cloud?.beginImport ? cloud.beginImport() : () => {};
+    return end && { latest: () => dataRef.current, end };
+  }, [storage]);
+
   const clearAllData = useCallback(() => {
     loadedFromRef.current = null;
     holdRef.current = null;
@@ -508,6 +524,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     reloading,
     unreachable,
     retryLoad,
+    beginImport,
     loadEpoch,
     claimReload: claims === 0 ? 'none' : (refused ? 'refused' : 'waiting'),
     ...settings,

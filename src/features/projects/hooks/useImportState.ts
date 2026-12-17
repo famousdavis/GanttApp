@@ -29,6 +29,7 @@ import type {
   ImportConflict,
   ConflictAction,
 } from '../../../shared/utils/export';
+import type { ImportRun } from '../../../context/AppDataContext';
 import type { AppData } from '../../../shared/types/app';
 import type { Snapshot } from '../../../shared/types/snapshots';
 import { cloudRefusal, isCloudDataNotLoadedError } from '../../../shared/storage/cloud-data-not-loaded';
@@ -44,6 +45,7 @@ interface ImportStorage {
 }
 
 const NOTHING_IMPORTED = 'Nothing was imported.';
+const WORKSPACE_CHANGED = 'The workspace changed during import. Please try again.';
 const SNAPSHOTS_NOT_LOADED =
   'Nothing was imported, because your saved snapshots could not be loaded from the cloud. Please try again.';
 const MERGE_NOT_SAVED =
@@ -67,6 +69,16 @@ function importErrorText(err: unknown, notSaved: string): string {
   if (isProjectNotSavedError(err)) return notSaved;
   if (isPermissionDenied(err)) return 'Projects imported, but snapshots could not be saved.';
   return sanitizeFirebaseError(err);
+}
+
+/** What a merge did, in its banner. */
+function mergeResultText(result: { added: number; copied: number; replaced: number; skipped: number }): string {
+  const parts: string[] = [];
+  if (result.added > 0)    parts.push(`${result.added} project${result.added !== 1 ? 's' : ''} added`);
+  if (result.copied > 0)   parts.push(`${result.copied} copied`);
+  if (result.replaced > 0) parts.push(`${result.replaced} replaced`);
+  if (result.skipped > 0)  parts.push(`${result.skipped} skipped`);
+  return parts.length > 0 ? parts.join(', ') + '.' : 'No projects were imported.';
 }
 
 /**
@@ -149,8 +161,13 @@ interface UseImportStateOptions {
   storage: ImportStorage;
   updateData: (data: AppData) => void;
   onReplaceSnapshots: (snapshots: Snapshot[]) => Promise<void>;
+  /** A merge's snapshots: those it adds, and those of the projects it replaces. No other is written. */
+  onChangeSnapshots: (add: Snapshot[], remove: Snapshot[]) => Promise<void>;
+  /** AppDataContext's: a reload of the account and a move wait for the import, and it waits for them. */
+  beginImport: () => ImportRun | null;
   selectedProjectId: string;
   setSelectedProjectId: (id: string) => void;
+  /** The account is being read, or a move runs: nothing may be imported. */
   appDataLoading: boolean;
   /** The signed-in user's uid in cloud mode, for the imported projects' owners; undefined in local mode. */
   ownerUid?: string;
@@ -205,6 +222,8 @@ export function useImportState({
   storage,
   updateData,
   onReplaceSnapshots,
+  onChangeSnapshots,
+  beginImport,
   selectedProjectId,
   setSelectedProjectId,
   appDataLoading,
@@ -266,7 +285,13 @@ export function useImportState({
       if (applyingRef.current) return;
       applyingRef.current = true;
       setApplying(true); // write site 2 of 3
+      const run = beginImport();
       try {
+        // The buttons are off then; this is for a reload or a move that began since the last render.
+        if (!run) {
+          showBanner({ kind: 'error', text: WORKSPACE_CHANGED });
+          return;
+        }
         // Refused before anything changes on screen when nothing can be saved
         // (a cloud session whose data never loaded), and before the snapshot
         // load, so the message is the one that says to reload.
@@ -274,29 +299,29 @@ export function useImportState({
           showBanner({ kind: 'error', text: cloudRefusal(NOTHING_IMPORTED) });
           return;
         }
-        // Strict: onReplaceSnapshots below replaces every snapshot with this
-        // list, so a list missing anything would delete it. The cloud's strict
+        // Strict: a replaced project's old snapshots are found in this list, so
+        // one missing anything would leave some behind. The cloud's strict
         // load rejects otherwise.
         const existingSnapshots = await storage.loadSnapshotsStrict();
-        // This check cannot see a change made during the await above: `data` is
-        // the value of the render this callback was created in, and
-        // handleConfirmMerge compared that same `data` with the same conflicts
-        // just before calling here, so the two always agree on that path. Fast
-        // Path 1 passes no conflicts, found from the same `data`. It repeats
-        // handleConfirmMerge's check; a change while loading goes unseen (SD-1).
-        const freshConflicts = detectImportConflicts(imported, data);
+        // From here to updateData there is no wait, so nothing can change in
+        // between: the page's data now (v0.40.0), not the data of the render
+        // this callback was created in. Until then a change made during the
+        // load above was written over, and a shared project that had arrived
+        // meanwhile was deleted with its snapshots.
+        const latest = run.latest();
+        const freshConflicts = detectImportConflicts(imported, latest);
         if (!conflictsEqual(freshConflicts, originalConflicts)) {
           // Fast Path 1 has no preview window — use a genericized message.
           const msg =
             originalConflicts.length === 0
-              ? 'The workspace changed during import. Please try again.'
+              ? WORKSPACE_CHANGED
               : 'The workspace changed while the preview was open. Please review your import again.';
           showBanner({ kind: 'error', text: msg });
           return;
         }
-        const incoming = withFreshImportIds(imported, data, ownerUid, freshConflicts, decisions);
+        const incoming = withFreshImportIds(imported, latest, ownerUid, freshConflicts, decisions);
         const { mergedData, mergedSnapshots, result } = applyImportDecisions(
-          data, incoming.imported, existingSnapshots, incoming.decisions, incoming.conflicts
+          latest, incoming.imported, existingSnapshots, incoming.decisions, incoming.conflicts
         );
         // Again: a sign-out or a switch to Local can dispose the service during the load; apply nothing then.
         if (!storage.canWrite()) {
@@ -304,29 +329,26 @@ export function useImportState({
           return;
         }
         // NOTE: partial-apply window — updateData may persist before
-        // onReplaceSnapshots rejects. Acceptable; matches pre-v0.24.0 behavior.
-        updateData(withImportOwners(mergedData, data, ownerUid));
-        await onReplaceSnapshots(mergedSnapshots);
+        // onChangeSnapshots rejects. Acceptable; matches pre-v0.24.0 behavior.
+        updateData(withImportOwners(mergedData, latest, ownerUid));
+        const before = new Set(existingSnapshots);
+        const after = new Set(mergedSnapshots);
+        await onChangeSnapshots(mergedSnapshots.filter((s) => !before.has(s)), existingSnapshots.filter((s) => !after.has(s)));
         // replacedIdMap contains only name-conflict remappings (existing.id ≠ incoming.id).
         const newId = result.replacedIdMap.get(selectedProjectId);
         if (newId) setSelectedProjectId(newId);
-        const parts: string[] = [];
-        if (result.added > 0)    parts.push(`${result.added} project${result.added !== 1 ? 's' : ''} added`);
-        if (result.copied > 0)   parts.push(`${result.copied} copied`);
-        if (result.replaced > 0) parts.push(`${result.replaced} replaced`);
-        if (result.skipped > 0)  parts.push(`${result.skipped} skipped`);
-        const text = parts.length > 0 ? parts.join(', ') + '.' : 'No projects were imported.';
-        showBanner({ kind: 'success', text });
+        showBanner({ kind: 'success', text: mergeResultText(result) });
       } catch (err) {
         showBanner({ kind: 'error', text: importErrorText(err, MERGE_NOT_SAVED) });
       } finally {
         // Guarantee reset even after unexpected throw (pitfall #27).
         // showBanner on non-throw paths also resets; this is the safety net.
+        run?.end();
         applyingRef.current = false;
         setApplying(false);
       }
     },
-    [data, storage, selectedProjectId, setSelectedProjectId, updateData, onReplaceSnapshots, showBanner, ownerUid]
+    [storage, selectedProjectId, setSelectedProjectId, updateData, onChangeSnapshots, beginImport, showBanner, ownerUid]
   );
 
   const applyReplaceAll = useCallback(
@@ -337,13 +359,19 @@ export function useImportState({
       // SD-7: setApplying(true) followed immediately by synchronous
       // updateData() — aria-busy may not be observed by assistive tech on
       // this path (pitfall #86). Deferred; see docs/SPEC_DEVIATIONS.md.
+      const run = beginImport();
       try {
+        if (!run) {
+          showBanner({ kind: 'error', text: WORKSPACE_CHANGED });
+          return;
+        }
         if (!storage.canWrite()) {
           showBanner({ kind: 'error', text: cloudRefusal(NOTHING_IMPORTED) });
           return;
         }
-        const { imported: incoming } = withFreshImportIds(imported, data, ownerUid);
-        updateData(withImportOwners(incoming.appData, data, ownerUid));
+        const latest = run.latest();
+        const { imported: incoming } = withFreshImportIds(imported, latest, ownerUid);
+        updateData(withImportOwners(incoming.appData, latest, ownerUid));
         await onReplaceSnapshots(incoming.snapshots ?? []);
         if (incoming.appData.projects.length > 0) {
           setSelectedProjectId(incoming.appData.projects[0].id);
@@ -357,11 +385,12 @@ export function useImportState({
       } catch (err) {
         showBanner({ kind: 'error', text: importErrorText(err, REPLACE_ALL_NOT_SAVED) });
       } finally {
+        run?.end();
         applyingRef.current = false;
         setApplying(false);
       }
     },
-    [data, storage, updateData, onReplaceSnapshots, setSelectedProjectId, showBanner, ownerUid]
+    [storage, updateData, onReplaceSnapshots, beginImport, setSelectedProjectId, showBanner, ownerUid]
   );
 
   const handleImport = useCallback(
@@ -454,10 +483,10 @@ export function useImportState({
   const handleConfirmMerge = useCallback(() => {
     // Belt-and-suspenders UI-layer guard; applyingRef in applyMergeDecisions
     // is the definitive same-tick protection.
-    if (applying) return;
+    if (applying || appDataLoading) return;
     if (!importPreview) return;
     // Pre-async early-exit guard. applyMergeDecisions repeats it after its
-    // snapshot load, on the same `data`, so it sees no change made meanwhile (SD-1).
+    // snapshot load, on the page's data then.
     const freshConflicts = detectImportConflicts(importPreview.imported, data);
     if (!conflictsEqual(freshConflicts, importPreview.conflicts)) {
       showBanner({
@@ -469,10 +498,10 @@ export function useImportState({
     // Capture before fire-and-forget to avoid cross-await closure dependency.
     const originalConflicts = importPreview.conflicts;
     void applyMergeDecisions(importPreview.imported, importPreview.decisions, originalConflicts);
-  }, [applying, importPreview, data, applyMergeDecisions, showBanner]);
+  }, [applying, appDataLoading, importPreview, data, applyMergeDecisions, showBanner]);
 
   const handleConfirmReplaceAll = useCallback(() => {
-    if (applying) return;
+    if (applying || appDataLoading) return;
     if (!importPreview) return;
     // Capture imported before any state mutation — protects against future
     // modifications that could clear importPreview while applyReplaceAll is in
@@ -481,7 +510,7 @@ export function useImportState({
     const imported = importPreview.imported;
     setReplaceAllPending(false); // modal dismisses before async starts
     void applyReplaceAll(imported);
-  }, [applying, importPreview, applyReplaceAll]);
+  }, [applying, appDataLoading, importPreview, applyReplaceAll]);
 
   const openReplaceAllConfirm = useCallback(() => setReplaceAllPending(true), []);
   const cancelReplaceAllConfirm = useCallback(() => setReplaceAllPending(false), []);

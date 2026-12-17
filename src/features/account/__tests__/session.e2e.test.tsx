@@ -218,7 +218,7 @@ describe('moving a project into the account', () => {
     expect(getAccountState().offer.result).toEqual({ moved: ['Browser one'], failed: [], prefsLeft: 0 });
     const [path] = account();
     expect(account()).toHaveLength(1);
-    expect(path).not.toContain('b1');
+    expect(path).not.toBe('ganttapp_projects/b1'); // a new id, never the browser's
     expect(cloud.data(path)).toMatchObject({ name: 'Browser one', owner: 'ann', members: { ann: 'owner' }, order: 1 });
     expect(cloud.data(`${path}/releases/r1`)).toBeDefined();
     expect(cloud.data(`${path}/snapshots/s1`)).toBeDefined();

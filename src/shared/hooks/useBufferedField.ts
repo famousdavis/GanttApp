@@ -75,6 +75,11 @@ export function useBufferedField({
     }
   }
 
+  // v0.40.0: a field commits only a draft the person changed since it was focused. A reload is applied under the open
+  // page and does not touch a focused field's draft, so a field focused but not typed in still holds the value from
+  // before the reload; committing that on blur put it back over the newer one, on screen and in the account.
+  const focusedWithRef = useRef<string | null>(null);
+
   // Refs for the unmount cleanup. Assigned in a render-effect because
   // react-hooks/refs forbids ref assignment during render.
   const draftRef = useRef(draft);
@@ -102,11 +107,6 @@ export function useBufferedField({
       }
     };
   }, []);
-
-  // v0.40.0: a field commits only a draft the person changed since it was focused. A reload is applied under the open
-  // page and does not touch a focused field's draft, so a field focused but not typed in still holds the value from
-  // before the reload; committing that on blur put it back over the newer one, on screen and in the account.
-  const focusedWithRef = useRef<string | null>(null);
 
   const commit = useCallback(
     (value: string) => {

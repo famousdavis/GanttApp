@@ -19,7 +19,10 @@ import { AppHeader } from '../src/shared/components/AppHeader';
 import { AppFooter } from '../src/shared/components/AppFooter';
 import { HeadingRow } from '../src/shared/components/HeadingRow';
 import { screenHeading } from '../src/shared/utils/screenHeading';
-import { CloudStorageModal } from '../src/shared/components/CloudStorageModal';
+import { AccountSurfaces } from '../src/features/account/components/AccountSurfaces';
+import { RestoreTimedOutBody, UnreachableBody } from '../src/features/account/components/AccountNotices';
+import { registerShowProjects } from '../src/features/account/lib/pageBridge';
+import { useSession } from '../src/features/account/lib/sessionStore';
 import { ProjectsTab } from '../src/features/projects/ProjectsTab';
 import { ProjectsLoadingHeading } from '../src/features/projects/ProjectsToolbar';
 import { ReleasesTab, ALL_ARCHIVED_MESSAGE } from '../src/features/releases/ReleasesTab';
@@ -32,11 +35,19 @@ import { useSnapshots } from '../src/features/chart/useSnapshots';
 import { useEffectiveChartProps } from '../src/features/chart/useEffectiveChartProps';
 import { withProjectFinishDate } from '../src/features/chart/projectFinishDate';
 
+/** The body while there is no list to show: still loading, the sign-in not checked in time, or no answer (v0.40.0). */
+function PlaceBody({ unreachable, restoreTimedOut, color }: { unreachable: boolean; restoreTimedOut: boolean; color: string }) {
+  if (unreachable) return <UnreachableBody />;
+  if (restoreTimedOut) return <RestoreTimedOutBody />;
+  return <p className="sf-below" style={{ color }}>Loading...</p>;
+}
+
 // Main App Component
 function AppContent() {
   const {
     data,
     loading,
+    unreachable,
     chartColors,
     setChartColors,
     activePreset,
@@ -77,7 +88,9 @@ function AppContent() {
     () => (typeof window === 'undefined' ? null : tabFromSearch(window.location.search)) ?? 'projects',
   );
   const [selectedProjectIdRaw, setSelectedProjectId] = useState<string>('');
-  const [cloudModalOpen, setCloudModalOpen] = useState(false);
+  const { restoreTimedOut } = useSession();
+  // A sign-in or a sign-out goes to Projects.
+  useEffect(() => registerShowProjects(() => setActiveTab('projects')), []);
   // Load Sample opens the Gantt Chart tab: its message is read out here (the
   // Projects tab has gone), and focus moves to the chart's project picker.
   const [announcement, setAnnouncement] = useState('');
@@ -289,21 +302,21 @@ function AppContent() {
     // renders whether or not the data has loaded: only the body says "Loading..." (contract §7).
     <div className="sf-app" data-sf="app">
       <a className="sf-skip" href="#main" data-sf="skip">Skip to main content</a>
-      <AppHeader onNavigateHome={() => setActiveTab('projects')} onOpenAccount={() => setCloudModalOpen(true)} />
+      <AppHeader onNavigateHome={() => setActiveTab('projects')} />
       <Tabs activeTab={activeTab} onTabChange={setActiveTab} />
 
       {/* The app-wide notices (AppNotices). The live region below stays outside the slot. */}
-      <AppNotices />
+      <AppNotices onProjects={activeTab === 'projects'} />
 
       <p className="pt-sr-only" aria-live="polite" aria-atomic="true">{announcement}</p>
 
       <main id="main" className={capped ? 'sf-col sf-main sf-main--capped' : 'sf-col sf-main'} data-sf="main">
-        {loading ? (
+        {loading || unreachable ? (
           <>
             {activeTab === 'projects'
               ? <ProjectsLoadingHeading />
               : <HeadingRow title={heading.title}>{headingContent}</HeadingRow>}
-            <p className="sf-below" style={{ color: colors.textSecondary }}>Loading...</p>
+            <PlaceBody unreachable={unreachable} restoreTimedOut={restoreTimedOut} color={colors.textSecondary} />
           </>
         ) : (
           <>
@@ -420,7 +433,7 @@ function AppContent() {
 
       <AppFooter onOpenChangelog={openChangelog} />
 
-      <CloudStorageModal open={cloudModalOpen} onClose={() => setCloudModalOpen(false)} />
+      <AccountSurfaces />
     </div>
   );
 }

@@ -367,20 +367,6 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
   }
 
   /**
-   * What loadAppData returns, read without adopting it: the data saves are
-   * compared with, the load that may be set aside and the failed-load report
-   * stay as they are.
-   */
-  async readAppData(): Promise<AppData | null> {
-    try {
-      return (await this.readCloudAppData())?.data ?? null;
-    } catch (error) {
-      console.error('Failed to read cloud data:', sanitizeFirebaseError(error));
-      return null;
-    }
-  }
-
-  /**
    * AppDataContext did not apply this load (see GanttStorageService), so put
    * back the baseline from before it. Only the latest load can be set aside:
    * once a newer load or a save has replaced it, it is no longer the baseline.

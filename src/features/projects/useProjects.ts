@@ -326,7 +326,7 @@ export function useProjects() {
     // v0.28.10: the project and its releases are already committed above, so
     // only the snapshot copy can fail here. Name that precisely.
     try {
-      await storage.saveSnapshots([...allSnapshots, ...clonedSnapshots]);
+      await storage.addSnapshots(clonedSnapshots);
     } catch (error) {
       console.error('Failed to copy snapshots to cloned project:', error);
       alert(snapshotsNotCopiedText(error));

@@ -91,7 +91,7 @@ function slugifyProjectName(name: string): string {
 /**
  * Export app data as JSON file download, optionally including snapshots
  */
-export function exportData(data: AppData, snapshots?: Snapshot[], options?: { storageMode?: string; uid?: string }): void {
+export function exportData(data: AppData, snapshots?: Snapshot[], options?: { account?: boolean }): void {
   // Build export object with optional attribution metadata.
   // v0.22.2 (S5): strip cloud-user owner UID from each project record.
   const { projectPrefs, ...settings } = data;
@@ -110,9 +110,11 @@ export function exportData(data: AppData, snapshots?: Snapshot[], options?: { st
     };
     baseObj._exportedAt = new Date().toISOString();
   }
-  // Add storage reference for provenance tracking
-  if (options?.storageMode === 'cloud' && options?.uid) {
-    baseObj._storageRef = `firestore:uid:${options.uid}`;
+  // Signed in, the file is the account's whole workspace: importing it starts on Merge (v0.40.0; this replaces
+  // Settings' "Download All Projects as JSON"). It carries no account id.
+  if (options?.account) {
+    baseObj._exportedAt = new Date().toISOString();
+    baseObj._exportType = 'ganttapp-all-projects';
   }
   triggerJsonDownload(baseObj, `ganttapp-export-${new Date().toISOString().split('T')[0]}.json`);
 }
@@ -298,49 +300,6 @@ export function parseImportedData(fileContent: string): ImportResult | null {
     console.error('Error parsing imported data:', error instanceof Error ? error.message : 'Unknown error');
     return null;
   }
-}
-
-/**
- * Export all projects as a single combined JSON file.
- * Reads all data from the current storage service and produces one download.
- * It reads, and never loads: a load changes what later saves are compared with,
- * and only the load AppDataContext applies may do that.
- * File is compatible with the existing import flow (same shape as AppData + snapshots).
- */
-export async function exportAllProjects(
-  storage: { readAppData: () => Promise<AppData | null>; loadSnapshots: () => Promise<Snapshot[]> }
-): Promise<{ exported: number }> {
-  const appData = await storage.readAppData();
-  if (!appData || appData.projects.length === 0) {
-    throw new Error('No projects to export.');
-  }
-
-  const snapshots = await storage.loadSnapshots();
-
-  // v0.22.2 (S5): strip cloud-user owner UID from each project record.
-  const { projectPrefs, ...settings } = appData;
-  const exportObj: Record<string, unknown> = {
-    ...settings,
-    ...exportedPrefs(projectPrefs, appData.projects),
-    projects: stripCloudIdentity(appData.projects),
-    _exportedAt: new Date().toISOString(),
-    _exportType: 'ganttapp-all-projects',
-  };
-
-  if (snapshots.length > 0) {
-    exportObj.snapshots = snapshots;
-  }
-
-  if (appData.exportAttribution) {
-    exportObj._exportedBy = {
-      name: appData.exportAttribution.name,
-      identifier: appData.exportAttribution.identifier,
-    };
-  }
-
-  triggerJsonDownload(exportObj, `ganttapp-all-projects-${new Date().toISOString().split('T')[0]}.json`);
-
-  return { exported: appData.projects.length };
 }
 
 /**

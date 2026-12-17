@@ -8,8 +8,7 @@
  *
  *   invited            — `--info`, `pre_auth` signed out, with the Google and Microsoft sign-in buttons
  *   claiming           — `--info`, "Verifying invitation…" (also `pre_auth` with a signed-in user, WI-3 ruling R10)
- *   claimed            — `--success`, "You've been added to: …", then the list sentence in cloud mode or where to
- *                        look in local mode (R13, R16)
+ *   claimed            — `--success`, "You've been added to: …", then when the project shows in the list
  *   claimed_elsewhere  — `--success`, the claim landed in another SPERT app
  *   failed             — `--caution`, no invitation found, refused, or no answer (the hook's `settled`)
  *
@@ -22,20 +21,18 @@
  * Mounted by AppNotices (pages/index.tsx and pages/404.tsx). No <Suspense> wrapper (Pages Router, not App Router —
  * LESSONS-LEARNED §14). It renders only on the client: ThemeProvider renders nothing until it mounts.
  *
- * Sign-in routes through useSignInWithTosGate (existing v17.0 hook). Bypassing
- * the gate would cause new users to be silently signed out by AuthContext's
- * handleTosResolution Branch B.
+ * Sign-in is the Account dialog's own: the same hook, Terms dialog and words (v0.40.0).
  */
 
 import type { ReactNode } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useAppData } from '../../context/AppDataContext';
-import { useStorage } from '../../context/StorageContext';
 import { useTheme } from '../../context/ThemeContext';
-import { GoogleLogo, MicrosoftLogo } from './AuthProviderLogos';
-import { TosConsentModal } from '../../features/settings/TosConsentModal';
+import { Segments } from '../../features/account/components/Segments';
+import { SignInChoices, TermsDialog, useSignIn } from '../../features/account/components/SignIn';
+import { GA_WORDS, claimRefusedText, claimWaitingText } from '../../features/account/lib/words';
+import { invitationSignedOutText } from '../../lib/spert-account';
 import { useInvitationLanding, type InvitationBannerState } from '../hooks/useInvitationLanding';
-import { useSignInWithTosGate } from '../hooks/useSignInWithTosGate';
 import { INVITATIONS_ENABLED } from '../../lib/feature-flags';
 import {
   CLAIMING_MESSAGE,
@@ -69,21 +66,11 @@ const HEADING_STYLE = { fontSize: '0.95rem', margin: '0 0 0.5rem 0', fontWeight:
 const BODY_STYLE = { fontSize: '0.875rem', margin: 0, lineHeight: '1.5' } as const;
 
 export function InvitationBanner() {
-  // localProjectCount + appDataLoading thread into the hook so its Effect 2
-  // cloud-flip decision is gated on real data — preventing the local-projects
-  // wipe documented in LESSONS-LEARNED §28.
-  const { data, loading: appDataLoading } = useAppData();
-  const { bannerState, claimedProjectNames, claimedElsewhereApps, settled, dismiss } = useInvitationLanding({
-    localProjectCount: data.projects.length,
-    appDataLoading,
-  });
-  const { user, firebaseAvailable } = useAuth();
-  const { mode } = useStorage();
+  const { claimReload } = useAppData();
+  const { bannerState, claimedProjectNames, claimedElsewhereApps, settled, dismiss } = useInvitationLanding();
+  const { user } = useAuth();
   const { colors } = useTheme();
-  // Live hook API: signIn(provider), authError, tosModalOpen, onTosAccept, onTosCancel.
-  // onTosAccept is () => Promise<void>; TosConsentModal.onAccept is () => void.
-  // TS return-type widening makes this safe — the modal does not await.
-  const { signIn, authError, tosModalOpen, onTosAccept, onTosCancel } = useSignInWithTosGate();
+  const signIn = useSignIn();
 
   if (!INVITATIONS_ENABLED || bannerState === 'idle') return null;
 
@@ -103,59 +90,19 @@ export function InvitationBanner() {
     padding: '0 0.25rem',
   };
 
-  const ssoButtonStyle = {
-    background: '#fff',
-    color: '#202124',
-    border: '1px solid #dadce0',
-    borderRadius: '4px',
-    padding: '0.5rem 0.75rem',
-    fontWeight: 500 as const,
-    cursor: 'pointer',
-    fontSize: '0.85rem',
-    display: 'inline-flex' as const,
-    alignItems: 'center' as const,
-    gap: '0.5rem',
-  };
-
   const invited = (
     <>
-      <p style={HEADING_STYLE}>
-        You&apos;ve been invited to a GanttApp&trade; project
-      </p>
-      <p style={{ fontSize: '0.875rem', margin: '0 0 0.75rem 0', lineHeight: '1.5' }}>
-        Sign in with the email address that received this invitation.
-      </p>
-      {firebaseAvailable ? (
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            aria-label="Sign in with Google"
-            onClick={() => signIn('google')}
-            style={ssoButtonStyle}
-          >
-            <GoogleLogo /> Sign in with Google
-          </button>
-          <button
-            type="button"
-            aria-label="Sign in with Microsoft"
-            onClick={() => signIn('microsoft')}
-            style={ssoButtonStyle}
-          >
-            <MicrosoftLogo /> Sign in with Microsoft
-          </button>
-        </div>
-      ) : (
-        <p style={{ color: colors.textSecondary, fontSize: '0.85rem', margin: 0 }}>
-          Cloud sign-in is unavailable in this build.
-        </p>
-      )}
-      {authError && (
-        // The frame's error text on its info ground (FRAME26 clean-up, v0.35.0): #9f0712 / #ffc9c9, 7.67 / 10.17.
-        // It was #e53e3e, 3.79 / 3.58 here.
-        <p style={{ color: 'var(--sf-error-text)', fontSize: '0.85rem', margin: '0.5rem 0 0 0' }}>{authError}</p>
-      )}
+      <p style={{ ...BODY_STYLE, margin: '0 0 0.75rem 0' }}><Segments value={invitationSignedOutText(GA_WORDS)} /></p>
+      <SignInChoices signIn={signIn} />
     </>
   );
+
+  // The claimed project arrives with a reload, which waits for this page's own unsaved changes.
+  const nextStep = {
+    none: () => claimedNextStep(claimedProjectNames.length),
+    waiting: () => <Segments value={claimWaitingText(claimedProjectNames.length)} />,
+    refused: () => <Segments value={claimRefusedText(claimedProjectNames.length)} />,
+  }[claimReload];
 
   const contentByShown: Record<Shown, () => ReactNode> = {
     invited: () => invited,
@@ -163,7 +110,7 @@ export function InvitationBanner() {
     claimed: () => (
       <>
         <p style={HEADING_STYLE}>You&apos;ve been added to: {claimedProjectNames.join(', ')}</p>
-        <p style={BODY_STYLE}>{claimedNextStep(claimedProjectNames.length, mode)}</p>
+        <p style={BODY_STYLE}>{nextStep()}</p>
       </>
     ),
     claimed_elsewhere: () => <p style={BODY_STYLE}>{claimedElsewhereMessage(claimedElsewhereApps)}</p>,
@@ -172,16 +119,8 @@ export function InvitationBanner() {
 
   return (
     <>
-      {/* Render TosConsentModal when the hook signals it's needed.
-          Hook uses a render-prop pattern — consumer owns the mount. The slot stays in every state, so the
-          notice below keeps its position in the fragment and is never remounted. */}
-      {tosModalOpen && (
-        <TosConsentModal
-          colors={colors}
-          onAccept={onTosAccept}
-          onCancel={onTosCancel}
-        />
-      )}
+      {/* The slot stays in every state, so the notice below is never remounted. */}
+      <TermsDialog signIn={signIn} />
       <div role="status" className={`sf-notice ${VARIANT[shown]}`} data-invitation-state={shown}>
         <div style={{ flex: 1 }}>{contentByShown[shown]()}</div>
         <button

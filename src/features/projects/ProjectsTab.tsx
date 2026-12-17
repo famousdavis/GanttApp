@@ -144,7 +144,9 @@ export function ProjectsTab({
   onSampleLoaded,
   onAnnounce,
 }: ProjectsTabProps) {
-  const { data, updateData, globalWorkDays, loading: appDataLoading } = useAppData();
+  const { data, updateData, globalWorkDays, loading, reloading } = useAppData();
+  // An import must not judge the workspace while the account is being read, under the open page or not.
+  const appDataLoading = loading || reloading;
   const { colors, resolvedTheme } = useTheme();
   const { user } = useAuth();
   const { storage } = useStorage();
@@ -226,8 +228,7 @@ export function ProjectsTab({
   const handleExport = async () => {
     const allSnapshots = await storage.loadSnapshots();
     exportDataUtil(data, allSnapshots, {
-      storageMode: storage.mode,
-      uid: user?.uid,
+      account: storage.mode === 'cloud',
     });
   };
 

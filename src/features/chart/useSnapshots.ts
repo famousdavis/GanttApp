@@ -10,6 +10,7 @@ import { getSnapshotsForProject } from '../../shared/utils/snapshots';
 import { generateId, getTodayFormatted } from '../../shared/utils/dates';
 import { Release, ChartColors } from '../../shared/types';
 import { useStorage } from '../../context/StorageContext';
+import { useAppData } from '../../context/AppDataContext';
 import { sanitizeString, sanitizeFirebaseError } from '../../shared/utils/validation';
 import { isProjectNotSavedError } from '../../shared/storage/cloud-not-saved';
 
@@ -25,6 +26,7 @@ interface SaveSnapshotParams {
 
 export function useSnapshots(selectedProjectId: string) {
   const { storage } = useStorage();
+  const { loadEpoch } = useAppData();
   const [allSnapshots, setAllSnapshots] = useState<Snapshot[]>([]);
   const [activeSnapshotId, setActiveSnapshotId] = useState<string | null>(null);
 
@@ -36,6 +38,18 @@ export function useSnapshots(selectedProjectId: string) {
     });
     return () => { cancelled = true; };
   }, [storage]);
+
+  // v0.40.0: after a reload of the account (a claimed invitation, a move) the list is read again, or the new project's
+  // snapshots would not show until the next visit. Read from the server or not at all: a failed read keeps the list.
+  useEffect(() => {
+    if (loadEpoch === 0 || storage.mode !== 'cloud') return;
+    let cancelled = false;
+    storage.loadSnapshotsStrict().then(
+      snapshots => { if (!cancelled) setAllSnapshots(snapshots); },
+      () => {},
+    );
+    return () => { cancelled = true; };
+  }, [storage, loadEpoch]);
 
   // v0.27.0 (Pass 5, I2): evict snapshots for a project the user has been
   // removed from. No storage.mode gate needed — the ganttapp:project-revoked

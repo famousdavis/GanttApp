@@ -5,7 +5,7 @@
 // Barrel exports for storage abstraction layer
 
 export { LocalStorageDriver } from './local-storage-driver';
-export { LocalGanttStorageService, clearLocalProjectData } from './local-gantt-storage-service';
+export { LocalGanttStorageService } from './local-gantt-storage-service';
 export { FirestoreGanttStorageServiceImpl } from './firestore-gantt-storage-service';
 export type { CloudGanttStorageService } from './firestore-gantt-storage-service';
 export { executeFirestoreSave, releaseChanged, settingsWrite } from './firestore-save-executor';

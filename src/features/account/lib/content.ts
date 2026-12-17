@@ -71,6 +71,9 @@ export function fingerprint(item: Item): string {
   return `${hash(text, 1)}.${hash(text, 2)}`;
 }
 
+/** The project and its releases alone: what an older tab can bring back, because it rewrites only `ganttAppData`. */
+export const coreFingerprint = (item: Item): string => fingerprint({ project: item.project, releases: item.releases, snapshots: [] });
+
 export const snapshotFingerprint = (s: Snapshot): string => {
   const text = canonical(snapshotContent(s));
   return `${hash(text, 1)}.${hash(text, 2)}`;

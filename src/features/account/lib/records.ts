@@ -19,6 +19,8 @@ export interface UploadRecord {
   at: string;
   /** The content the move sent. */
   fp: string;
+  /** The same without its snapshots, colour and archive (Sent). */
+  core: string;
   /** `pending`: not all in the account. `moved`: all there, the copy here still to go. `kept`: a copy kept by choice. */
   state: 'pending' | 'moved' | 'kept';
   name: string;
@@ -53,7 +55,7 @@ export function idsWithState(state: UploadRecord['state']): Set<string> {
 }
 
 /** What finished moves sent, for ever: an older tab can bring a moved project back, and it must not be offered as new. */
-export interface Sent { fp: string; accountId: string }
+export interface Sent { core: string; accountId: string; at: number }
 export const readSent = (uid: string): Sent[] => readJson<Sent[]>(sentKey(uid)) ?? [];
 export function addSent(uid: string, sent: Sent): void {
   writeKey(sentKey(uid), JSON.stringify([...readSent(uid).filter((s) => s.accountId !== sent.accountId), sent]));

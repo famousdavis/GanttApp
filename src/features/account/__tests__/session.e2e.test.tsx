@@ -5,6 +5,7 @@
 // The account session end to end (v0.40.0): the real providers, page data, cloud service, session and move over the
 // in-memory cloud. Every stored byte is asserted, not a spy.
 
+import { useLayoutEffect } from 'react';
 import { act, render, screen, waitFor, cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -44,12 +45,13 @@ const BROWSER = {
 };
 const SNAPSHOTS = [{ id: 's1', projectId: 'b1', name: 'Snap', timestamp: '2026-01-02T00:00:00.000Z', releases: [release('r1', 'b1')] }];
 
-let page: ReturnType<typeof useAppData>;
+const live = {} as { page: ReturnType<typeof useAppData> };
 function Page() {
-  page = useAppData();
+  const page = useAppData();
+  useLayoutEffect(() => { live.page = page; });
   return <ul>{page.loading || page.unreachable ? null : page.data.projects.map((p) => <li key={p.id}>{p.name}</li>)}</ul>;
 }
-const names = () => page.data.projects.map((p) => p.name);
+const names = () => live.page.data.projects.map((p) => p.name);
 const stored = () => localStorage.getItem('ganttAppData');
 const settle = (ms = 0) => act(async () => { await new Promise((r) => { setTimeout(r, ms); }); });
 
@@ -78,7 +80,7 @@ async function signIn(uid: string) {
   await settle(20);
 }
 const rename = (id: string, name: string) => act(async () => {
-  page.updateData((d) => ({ ...d, projects: d.projects.map((p) => (p.id === id ? { ...p, name } : p)) }));
+  live.page.updateData((d) => ({ ...d, projects: d.projects.map((p) => (p.id === id ? { ...p, name } : p)) }));
 });
 
 beforeEach(() => {
@@ -101,12 +103,12 @@ describe('signing in and out', () => {
     const before = [stored(), localStorage.getItem('ganttAppSnapshots')];
     await signIn('ann');
     expect(names()).toEqual(['Account one']);
-    expect(page.preparedBy).toBe('');
+    expect(live.page.preparedBy).toBe('');
     expect(getSession().status).toBe('signedIn');
     await act(async () => { await signOutByChoice(); });
     await settle(10);
     expect(names()).toEqual(['Browser one', 'Browser two']);
-    expect(page.preparedBy).toBe('Browser person');
+    expect(live.page.preparedBy).toBe('Browser person');
     expect([stored(), localStorage.getItem('ganttAppSnapshots')]).toEqual(before);
     expect(localStorage.getItem('spert_tos_accepted_version')).toBeNull();
     expect(localStorage.getItem('ganttapp_acct:hint')).toBeNull();
@@ -139,11 +141,11 @@ describe('signing in and out', () => {
     cloud.ctl.online = false;
     localStorage.setItem('spert_tos_accepted_version', TOS_VERSION);
     await signIn('ann');
-    expect(page.unreachable).toBe(true);
+    expect(live.page.unreachable).toBe(true);
     cloud.ctl.online = true;
     await act(async () => { window.dispatchEvent(new Event('online')); });
     await settle(20);
-    expect(page.unreachable).toBe(false);
+    expect(live.page.unreachable).toBe(false);
     expect(names()).toEqual(['Account one']);
   });
 
@@ -277,6 +279,75 @@ describe('moving a project into the account', () => {
   });
 });
 
+describe('a move, after the SPEC review', () => {
+  const account = () => Array.from(cloud.docs.keys()).filter((k) => /^ganttapp_projects\/[^/]+$/.test(k) && k !== 'ganttapp_projects/a1');
+  const uploadKeys = () => Object.keys(localStorage).filter((k) => k.startsWith('ganttapp_acct:upload:'));
+  const unavailable = () => Promise.reject(Object.assign(new Error('x'), { code: 'unavailable' }));
+
+  it('finds a project whose write landed unanswered, and never writes it again (G2)', async () => {
+    await open();
+    await signIn('ann');
+    const batch = cloud.firestore.writeBatch;
+    cloud.firestore.writeBatch = (i) => { const b = batch(i); return { ...b, commit: () => b.commit().then(unavailable) }; };
+    await run(() => moveTicked('ann', ['b1']));
+    cloud.firestore.writeBatch = batch;
+    expect(uploadKeys()).toHaveLength(1); // not answered is not refused
+    const [path] = account();
+    cloud.docs.set(path, { ...cloud.data(path)!, name: 'Renamed in another tab' });
+    localStorage.setItem('ganttAppData', JSON.stringify({ ...BROWSER, projects: [] }));
+    await open();
+    await settle(50);
+    expect(account()).toEqual([path]);
+    expect(cloud.data(path)!.name).toBe('Renamed in another tab');
+    expect(cloud.data(`${path}/releases/r1`)).toBeDefined();
+  });
+
+  it('writes nothing under a project deleted from the account since, and offers it again (G2)', async () => {
+    await open();
+    await signIn('ann');
+    const batch = cloud.firestore.writeBatch;
+    let commits = 0;
+    cloud.firestore.writeBatch = (i) => { const b = batch(i); return { ...b, commit: () => { commits += 1; return commits > 1 ? unavailable() : b.commit(); } }; };
+    await run(() => moveTicked('ann', ['b1']));
+    cloud.firestore.writeBatch = batch;
+    cloud.docs.delete(account()[0]);
+    await open();
+    await settle(50);
+    expect(account()).toEqual([]);
+    expect(uploadKeys()).toEqual([]);
+    expect(getAccountState().candidates.map((c) => c.name)).toEqual(['Browser one', 'Browser two']);
+  });
+
+  it('does not offer a moved project an older tab brings back without its snapshots (G11)', async () => {
+    await open();
+    await signIn('ann');
+    await run(() => moveTicked('ann', ['b1']));
+    await run(() => closeResult('ann', false));
+    localStorage.setItem('ganttAppData', JSON.stringify(BROWSER));
+    cloud.docs.set(account()[0], { ...cloud.data(account()[0])!, name: 'Edited in the account' });
+    await open();
+    await settle(20);
+    expect(getAccountState().candidates.map((c) => c.name)).toEqual(['Browser two']);
+  });
+
+  it('sends a held edit at a close during a move, with the moved project (G4)', async () => {
+    await open();
+    await signIn('ann');
+    await settle(250);
+    const service = accountService()!;
+    await act(async () => { await service.beginMove(100); });
+    cloud.seedProject('m1', 'Moved', 'ann', 1);
+    service.endMove({ project: { id: 'm1', name: 'Moved', owner: 'ann' }, releases: [] });
+    await rename('a1', 'Edited during the move');
+    await settle(300);
+    expect(cloud.data('ganttapp_projects/a1')!.name).toBe('Account one');
+    await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+    await settle(20);
+    expect(cloud.names('ann')).toEqual(['Edited during the move', 'Moved']);
+    service.finishMove();
+  });
+});
+
 describe('a project deleted elsewhere (E7)', () => {
   beforeEach(() => cloud.seedProject('a2', 'Account two', 'ann', 1));
 
@@ -303,7 +374,7 @@ describe('a project deleted elsewhere (E7)', () => {
     cloud.ctl.beforeRead = (path) => (path === 'ganttapp_settings/ann' ? new Promise<void>((r) => { go = r; }) : undefined);
     await act(async () => { window.dispatchEvent(new CustomEvent('spert:models-changed', { detail: {} })); });
     await settle(10);
-    expect(page.reloading).toBe(true);
+    expect(live.page.reloading).toBe(true);
     await rename('a2', 'Held for the deleted one');
     await rename('a1', 'Held for the other');
     cloud.docs.delete('ganttapp_projects/a2');

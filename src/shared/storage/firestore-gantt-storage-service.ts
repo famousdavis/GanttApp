@@ -90,6 +90,8 @@ export interface AccountRows {
   data: AppData;
   /** Projects read with a write of this page's own not yet confirmed by the server: no evidence the account has them. */
   unconfirmed: Set<string>;
+  /** When that read began. */
+  readAt: number;
 }
 
 /** A save between its capture and its settlement. */
@@ -352,13 +354,14 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     // saves continue against that load.
     this.loadsBegun += 1;
     const began = this.loadsBegun;
+    const readAt = Date.now();
     try {
       const read = await this.readCloudAppData();
       if (!read || this.disposed) return null;
       const evictedSince = new Set<string>();
       this.gone.forEach((at, id) => { if (at >= began) evictedSince.add(id); });
       const appData = withoutProjects(read.data, evictedSince);
-      this.adopt(appData, read.unconfirmed, read.nextOrder);
+      this.adopt(appData, { data: appData, unconfirmed: read.unconfirmed, readAt }, read.nextOrder);
       return appData;
     } catch (error) {
       console.error('Failed to load cloud data:', sanitizeFirebaseError(error));
@@ -823,7 +826,8 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
       console.error('Could not commit the focused field at the close:', e instanceof Error ? e.message : 'unknown');
     }
     this.takeHeld();
-    if (this.pendingData) this.executeSave().catch(() => {});
+    // A move holds every save, but there is no later for this one. What the move has finished goes with it.
+    if (this.pendingData) this.executeSave(true).catch(() => {});
   }
 
   private takeHeld(): void {
@@ -1040,11 +1044,11 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
    * Take a load's result as the data later saves are compared with, keeping
    * the baseline it replaces in case AppDataContext does not apply this load.
    */
-  private adopt(appData: AppData, unconfirmed: Set<string>, nextOrder: number): void {
+  private adopt(appData: AppData, rows: AccountRows, nextOrder: number): void {
     this.loads += 1;
     this.lastLoad = { returned: appData, previous: this.lastSavedState, previousDelivered: this.lastDelivered };
     this.lastSavedState = structuredClone(appData);
-    this.rows = { data: appData, unconfirmed };
+    this.rows = rows;
     this.nextOrder = Math.max(this.nextOrder, nextOrder);
     // A project evicted here before this load began, which it holds again (the
     // owner added this user back), is saved again.
@@ -1152,9 +1156,9 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     }) as QueryDocumentSnapshot<FirestoreProjectMeta>[];
   }
 
-  private async executeSave(): Promise<void> {
+  private async executeSave(atClose = false): Promise<void> {
     // Held while a Leave or a move runs; releaseSaves sends it after.
-    if (this.leaving.size > 0 || this.moving > 0) return;
+    if (this.leaving.size > 0 || (this.moving > 0 && !atClose)) return;
     // v0.38.3: a project evicted here (a Leave, a revoke) is never written:
     // not created again from data the screen still holds, and not deleted,
     // since the baseline no longer holds it.

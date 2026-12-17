@@ -110,7 +110,10 @@ async function finishOne(uid: string, id: string, record: UploadRecord, ended: P
   } catch (e) {
     console.error('[account] a moved project could not be checked, so its copy stays here:', codeOf(e));
   }
-  if (there && isHold(id)) removeKey(id);
+  if (there && isHold(id)) {
+    const held = readSource({ id, kind: 'unsent' });
+    if (held && fingerprint(held) === record.fp) removeKey(id);
+  }
   else if (there) {
     const outcome = removeBrowserItem(id, record.fp);
     if (outcome === 'removed') countMoved();
@@ -152,7 +155,7 @@ export async function closeResult(uid: string, keep: boolean): Promise<void> {
 
 // ── Moving ─────────────────────────────────────────────────────────────────
 
-function readSource(c: Candidate): Item | null {
+function readSource(c: Pick<Candidate, 'id' | 'kind'>): Item | null {
   if (c.kind === 'browser') return readBrowserItem(c.id);
   const held = readHold(c.id);
   return held && { project: held.project, releases: held.releases, snapshots: [], ...(held.pref && { pref: held.pref }) };
@@ -171,9 +174,9 @@ function carriedWeek(c: Candidate, item: Item, accountDays: number[] | undefined
 /** Writes one project and shows it on the page. The page must hold it before any save runs: see endMove. */
 async function moveOne(
   uid: string, service: CloudGanttStorageService, id: string, record: UploadRecord, item: Item | null,
-  ended: Promise<void>, retry: boolean,
+  ended: Promise<void>, create: boolean,
 ): Promise<{ record: UploadRecord; prefLeft: boolean }> {
-  const { moved, prefLeft } = await completeMove(uid, id, record, item?.snapshots ?? [], ended, retry);
+  const { moved, prefLeft } = await completeMove(uid, id, record, item?.snapshots ?? [], ended, create);
   service.endMove(moved);
   pageData()?.updateData((latest) => withMovedProject(latest, moved));
   return { record: { ...(readRecord(uid, id) ?? record), phase: 3, state: 'moved' }, prefLeft };
@@ -195,7 +198,7 @@ async function moveTickedOne(
   const record = newRecord(item, service.takeNextOrder(), carriedWeek(c, item, accountDays));
   if (!writeRecord(uid, c.id, record)) return fail(REASON_FAILED);
   try {
-    const done = await moveOne(uid, service, c.id, record, item, ended, false);
+    const done = await moveOne(uid, service, c.id, record, item, ended, true);
     const release = await holdClosing(uid, c.id); // before `moved`, so no other tab finds it free
     writeRecord(uid, c.id, done.record);
     open.push({ id: c.id, record: done.record, release });
@@ -249,15 +252,12 @@ export async function moveTicked(uid: string, ids: string[]): Promise<void> {
 async function resume(
   uid: string, service: CloudGanttStorageService, id: string, record: UploadRecord, ended: Promise<void>,
 ): Promise<boolean> {
-  const item = isHold(id) ? readSource({ id, kind: 'unsent' } as Candidate) : readBrowserItem(id);
-  // Nothing of it may be in the account yet: start again only with what the person chose.
-  if (record.phase === 0 && (!item || fingerprint(item) !== record.fp)) {
-    removeRecord(uid, id);
-    return false;
-  }
+  const item = isHold(id) ? readSource({ id, kind: 'unsent' }) : readBrowserItem(id);
+  // If nothing of it reached the account, start again only with what the person chose.
+  const unchanged = !!item && fingerprint(item) === record.fp;
   try {
     await service.beginMove(MOVE_WAIT_MS);
-    const done = await moveOne(uid, service, id, record, item, ended, true);
+    const done = await moveOne(uid, service, id, record, item, ended, unchanged);
     writeRecord(uid, id, done.record);
     await finishOne(uid, id, done.record, ended);
     return true;

@@ -18,7 +18,7 @@ import {
 } from '../../../shared/utils/firestore-converters';
 import { MAX_PROJECT_PREFS } from '../../../shared/utils/projectPrefs';
 import type { MovedProject } from '../../../shared/storage/firestore-gantt-storage-service';
-import { fingerprint, snapshotFingerprint, type Item } from './content';
+import { coreFingerprint, fingerprint, snapshotFingerprint, type Item } from './content';
 import { addSent, removeRecord, writeRecord, type SentSnapshot, type UploadRecord } from './records';
 
 /** How long one step of a move may wait on the network. */
@@ -34,6 +34,8 @@ export const codeOf = (e: unknown): string => {
   const code = (e as { code?: unknown } | null)?.code;
   return typeof code === 'string' ? code : 'unknown';
 };
+/** The account answered, and said no. Only then is it certain that nothing was written. */
+const isRefusal = (e: unknown): boolean => codeOf(e) === 'permission-denied' || codeOf(e) === 'invalid-argument';
 export const isUnreachable = (e: unknown): boolean => UNREACHABLE.has(codeOf(e));
 
 /** `work`, or an `unavailable` error once the session has ended or the step has taken too long. */
@@ -76,8 +78,8 @@ export function newRecord(item: Item, order: number, workDays: number[] | undefi
   const project = { ...item.project, ...(workDays && { workDays }) };
   delete project.owner;
   return {
-    accountId: crypto.randomUUID(), at: new Date().toISOString(), fp: fingerprint(item), state: 'pending',
-    name: item.project.name, phase: 0, chunk: 0, order,
+    accountId: crypto.randomUUID(), at: new Date().toISOString(), fp: fingerprint(item), core: coreFingerprint(item),
+    state: 'pending', name: item.project.name, phase: 0, chunk: 0, order,
     sent: {
       project, releases: item.releases, snapshots: item.snapshots.map((s) => ({ id: s.id, fp: snapshotFingerprint(s), bytes: sizeOf(s) })),
     },
@@ -149,27 +151,38 @@ async function writePref(uid: string, record: UploadRecord, ended: Promise<void>
   return true;
 }
 
+/** The project itself is in the account when this returns. True: the record had not said so. */
+async function ensureProject(uid: string, id: string, record: UploadRecord, ended: Promise<void>, create: boolean): Promise<boolean> {
+  const there = await accountHas(record.accountId, ended);
+  if (!there && (record.phase > 0 || !create)) {
+    removeRecord(uid, id);
+    throw Object.assign(new Error('The project is not in the account.'), { code: 'not-found' });
+  }
+  try {
+    if (!there) await writeProject(uid, record, ended);
+  } catch (e) {
+    if (isRefusal(e)) removeRecord(uid, id);
+    throw e;
+  }
+  return record.phase === 0;
+}
+
 /**
- * Writes what is left of the record's project. Throws on a failure, with the record saying how far it got; a project the
- * account refused outright leaves no record. `retry`: an earlier attempt may have landed without the record saying so.
+ * Writes what is left of the record's project. Throws on a failure, with the record saying how far it got.
+ *
+ * The account is asked first, every time: an earlier write may have landed without the record saying so, and a project
+ * that is there is never written again. One that was there and is not was deleted since: its record goes, and this
+ * browser's project can be chosen again. `create`: whether one that is not there may be made.
  */
 export async function completeMove(
-  uid: string, id: string, start: UploadRecord, snapshots: Snapshot[], ended: Promise<void>, retry: boolean,
+  uid: string, id: string, start: UploadRecord, snapshots: Snapshot[], ended: Promise<void>, create: boolean,
 ): Promise<{ moved: MovedProject; prefLeft: boolean }> {
   let record = start;
   const advance = (patch: Partial<UploadRecord>) => {
     record = { ...record, ...patch };
     writeRecord(uid, id, record);
   };
-  if (record.phase === 0) {
-    try {
-      if (!retry || !(await accountHas(record.accountId, ended))) await writeProject(uid, record, ended);
-    } catch (e) {
-      if (!isUnreachable(e)) removeRecord(uid, id);
-      throw e;
-    }
-    advance({ phase: 1, chunk: 0 });
-  }
+  if (await ensureProject(uid, id, record, ended, create)) advance({ phase: 1, chunk: 0 });
   if (record.phase === 1) {
     const batches = contentBatches(record, snapshots);
     while (record.chunk < batches.length) {
@@ -183,14 +196,15 @@ export async function completeMove(
   let prefLeft = false;
   if (record.phase === 2) {
     prefLeft = !(await writePref(uid, record, ended));
-    advance({ phase: 3 });
+    // Not written, so no save of the page may write it either.
+    advance(prefLeft ? { phase: 3, pref: undefined } : { phase: 3 });
   }
-  addSent(uid, { fp: record.fp, accountId: record.accountId });
+  addSent(uid, { core: record.core, accountId: record.accountId, at: Date.now() });
   return {
     moved: {
       project: { ...record.sent.project, id: record.accountId, owner: uid },
       releases: record.sent.releases.map((r) => ({ ...r, projectId: record.accountId })),
-      ...(record.pref && !prefLeft && { pref: record.pref }),
+      ...(record.pref && { pref: record.pref }),
     },
     prefLeft,
   };

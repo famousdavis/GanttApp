@@ -150,6 +150,7 @@ async function endAccountSession(next: 'browser' | 'nextPerson', uid: string): P
   // A session that ends before it was shown (a late Terms sign-out) ends over this browser's projects: they stay.
   const showingBrowser = getSession().status === 'signedOut';
   if (!showingBrowser) pageData()?.reset();
+  goToProjects(); // before the other list shows
   if (next === 'browser') {
     removeKey(KEYS.hint);
     removeAcceptance();
@@ -162,7 +163,6 @@ async function endAccountSession(next: 'browser' | 'nextPerson', uid: string): P
     setStorage(new WaitingStorageService());
     patchSession({ status: 'restoring', user: null, unsent: null, signingOut: false, restoreTimedOut: false });
   }
-  if (!showingBrowser) goToProjects();
   await ended;
 }
 

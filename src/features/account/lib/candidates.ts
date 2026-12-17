@@ -6,7 +6,7 @@
 // judgement: a project wrongly left out is still in this browser, and one wrongly offered is moved only if ticked.
 
 import type { AccountRows } from '../../../shared/storage/firestore-gantt-storage-service';
-import { fingerprint, sameProject, type Item } from './content';
+import { coreFingerprint, fingerprint, sameProject, type Item } from './content';
 import { heldFor, type Held } from './holds';
 import { readBrowserProjects } from './browserStore';
 import { idsWithState, readDismissed, readRecord, readSent } from './records';
@@ -32,8 +32,10 @@ function judge(item: Item, uid: string, rows: AccountRows): Verdict {
   const record = readRecord(uid, item.project.id);
   if (record?.state === 'kept' && record.fp === fp) return 'known';
   const account = new Map(rows.data.projects.map((p) => [p.id, p] as [string, typeof p]));
-  // Sent by a finished move, and still in the account: an older tab's save put this copy back.
-  if (readSent(uid).some((s) => s.fp === fp && account.has(s.accountId))) return 'known';
+  // Sent by a finished move: an older tab's save put this copy back. Unless a read made since shows the account no
+  // longer has the project; a list read before the move cannot say that.
+  const core = coreFingerprint(item);
+  if (readSent(uid).some((s) => s.core === core && (account.has(s.accountId) || rows.readAt <= s.at))) return 'known';
   const equal = rows.data.projects.filter((p) =>
     (p.id === item.project.id || p.owner === uid)
     && sameProject(item, { project: p, releases: rows.data.releases.filter((r) => r.projectId === p.id) }));

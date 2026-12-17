@@ -326,6 +326,34 @@ describe('a project deleted elsewhere (E7)', () => {
   });
 });
 
+it('a project evicted while a load reads stays away, even if its new listener is not refused (E7)', async () => {
+  cloud.seedProject('a2', 'Account two', 'ann', 1);
+  await open();
+  await signIn('ann');
+  await settle(250);
+  let go = () => {};
+  cloud.ctl.beforeRead = (path) => (path === 'ganttapp_settings/ann' ? new Promise<void>((r) => { go = r; }) : undefined);
+  await act(async () => { window.dispatchEvent(new CustomEvent('spert:models-changed', { detail: {} })); });
+  await settle(10); // its projects have been read, a2 among them
+  const { onSnapshot } = cloud.firestore;
+  cloud.firestore.onSnapshot = (r, ...rest) => (/a2/.test(r.path) ? () => {} : onSnapshot(r, ...rest));
+  try {
+    cloud.docs.delete('ganttapp_projects/a2');
+    await act(async () => { cloud.refuseListeners('a2'); });
+    cloud.ctl.beforeRead = null;
+    await act(async () => { go(); });
+    await settle(300);
+    expect(names()).toEqual(['Account one']);
+    // A load that began after it and holds the project, the owner having added this person back, shows it.
+    cloud.seedProject('a2', 'Shared again', 'zoe', 1, [], { ann: 'editor' });
+    await act(async () => { window.dispatchEvent(new CustomEvent('spert:models-changed', { detail: {} })); });
+    await settle(300);
+    expect(names()).toEqual(['Account one', 'Shared again']);
+  } finally {
+    cloud.firestore.onSnapshot = onSnapshot;
+  }
+});
+
 it('renders the Account dialog from the chip\'s state', async () => {
   await open();
   await waitFor(() => expect(getSession().status).toBe('signedOut'));

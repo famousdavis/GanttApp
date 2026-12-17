@@ -367,8 +367,10 @@ describe('what a reload waits for', () => {
     env.failSaves('failed-precondition');
     await rename('Alpha refused');
     await wait(600);
+    const once = env.failedSaves();
     await acceptS();
     await until(() => page.now.claimReload === 'refused');
+    expect(env.failedSaves()).toBe(2 * once); // one more save, however often the SDK tries each
     expect(shown()).toEqual(['A:Alpha refused']);
     env.failSaves(null);
     await wait(500);
@@ -703,6 +705,17 @@ describe('a moved project', () => {
     await untilSaved();
     expect(shown()).toEqual(['A:Alpha']);
     expect(await env.nameOf('P')).toBeUndefined();
+  });
+
+  it('deleted on the page after its reload, and not yet in the account: the page knows something is unsent', async () => {
+    await mount();
+    const move = await moveP();
+    await until(() => move.applied);
+    await untilSaved();
+    env.failSaves('failed-precondition');
+    await edit((d) => ({ ...d, projects: d.projects.filter((p) => p.id !== 'P'), releases: d.releases.filter((r) => r.projectId !== 'P') }));
+    await wait(400);
+    expect(service().unsentChanges()).toEqual({ projects: [], other: true });
   });
 
   it('two in one move: nothing of the page is sent between them, and a move that throws lets saves go (H2)', async () => {

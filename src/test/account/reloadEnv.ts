@@ -13,6 +13,7 @@ const LIST = 'ganttapp_projects';
 let listReads = 0;
 let hold: { until: Promise<void>; seen: number } | null = null;
 let failNextSettingsRead = false;
+let failedSaves = 0;
 
 export const env = {
   name: 'in-memory cloud',
@@ -71,8 +72,11 @@ export const env = {
 
   /** Every save fails with this code, until null. */
   failSaves(code: string | null): void {
-    cloud.ctl.beforeTransactionCommit = code ? () => { throw coded(code); } : null;
+    failedSaves = 0;
+    cloud.ctl.beforeTransactionCommit = code ? () => { failedSaves += 1; throw coded(code); } : null;
   },
+  /** How many saves have failed since `failSaves(code)`. Each try of a transaction counts. */
+  failedSaves: (): number => failedSaves,
   /** The next save waits before it commits, until the function returned is called. */
   holdNextSave(): () => void {
     let open: () => void = () => {};

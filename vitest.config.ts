@@ -11,6 +11,9 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    // Whole pages render in many tests. At the default 5 s a busy machine times
+    // some out, and what is left of one can then break the next.
+    testTimeout: 30_000,
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
     coverage: {

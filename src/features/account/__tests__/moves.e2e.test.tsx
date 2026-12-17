@@ -8,7 +8,6 @@
 import { act, cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.setConfig({ testTimeout: 30_000 }); // whole pages, under a loaded machine
 vi.mock('firebase/firestore', async () => (await import('../../../test/account/fakeCloud')).cloud.firestore);
 vi.mock('firebase/auth', async () => (await import('../../../test/account/fakeCloud')).cloud.firebaseAuth);
 vi.mock('../../../lib/firebase', async () => (await import('../../../test/account/firebaseModule')).firebaseModule);
@@ -32,7 +31,7 @@ import { accountService } from '../lib/storageHolder';
 import { heldFor, hold } from '../lib/holds';
 import { readBrowserItem } from '../lib/browserStore';
 import { completeMove, newRecord } from '../lib/move';
-import { readMovedLine, readRecord, readSent } from '../lib/records';
+import { readMovedLine, readRecord, readSent, recordsFor } from '../lib/records';
 import { noRoomText } from '../lib/words';
 
 const PREFIX = 'ganttapp_acct:';
@@ -48,6 +47,9 @@ async function nextVisit(uid = 'ann') {
   cloud.auth.currentUser = fakeUser(uid);
   await open();
   await settle(60);
+  // Until what an earlier visit left is finished, or has had every chance to be. Counted, not timed.
+  const unfinished = () => recordsFor(uid).some(({ record }) => record.state !== 'kept');
+  for (let i = 0; i < 40 && unfinished(); i++) await settle(10);
 }
 async function signedIn(uid = 'ann') {
   signedInBefore();

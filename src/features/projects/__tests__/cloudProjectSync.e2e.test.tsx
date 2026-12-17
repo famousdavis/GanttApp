@@ -7,7 +7,7 @@
 // cloud, and what comes with that.
 //
 // Nothing of the app is mocked. The providers, the cloud service and its save
-// executor, the Projects and Settings tabs and the real hooks all run. Only
+// executor, the Projects tab, the save notice and the real hooks all run. Only
 // firebase/* (an in-memory Firestore with this app's rules, and a signed-in
 // user) and lib/firebase are replaced. The save executor is wrapped, not
 // replaced: each save's capture and settlement are logged and its result is
@@ -326,6 +326,9 @@ vi.mock('../../../shared/storage/firestore-save-executor', async (importOriginal
   };
 });
 
+// Who auth reports when a page opens: u1, or nobody.
+const session = vi.hoisted(() => ({ signedIn: true }));
+
 vi.mock('firebase/auth', () => {
   class GoogleAuthProvider { addScope() {} }
   class OAuthProvider { addScope() {} }
@@ -334,8 +337,8 @@ vi.mock('firebase/auth', () => {
     emailVerified: true, providerData: [{ providerId: 'google.com' }],
   };
   return {
-    onAuthStateChanged: (_auth: unknown, callback: (u: typeof user) => void) => {
-      const timer = setTimeout(() => callback(user), 0);
+    onAuthStateChanged: (_auth: unknown, callback: (u: typeof user | null) => void) => {
+      const timer = setTimeout(() => callback(session.signedIn ? user : null), 0);
       return () => clearTimeout(timer);
     },
     signInWithPopup: vi.fn(),
@@ -349,6 +352,7 @@ vi.mock('../../../lib/firebase', () => ({
   auth: { currentUser: { uid: 'u1' } },
   db: {},
   isFirebaseAvailable: true,
+  replaceFirestore: async () => {},
   getSendInvitationEmail: () => null,
   getClaimPendingInvitations: () => null,
   getRevokeInvite: () => null,
@@ -356,17 +360,16 @@ vi.mock('../../../lib/firebase', () => ({
 }));
 
 import { FullWrapper } from '../../../test/FullWrapper';
-import { SettingsTab } from '../../settings/SettingsTab';
+import { newPage, signedInBefore } from '../../../test/account/newPage';
+import { SaveFailedNotice } from '../../account/components/AccountNotices';
 import { ProjectsTab } from '../ProjectsTab';
 import { useAppData } from '../../../context/AppDataContext';
 import { useProjects } from '../useProjects';
 import { useSnapshots } from '../../chart/useSnapshots';
 import { FirestoreGanttStorageServiceImpl } from '../../../shared/storage/firestore-gantt-storage-service';
 import { DEFAULT_CHART_COLORS } from '../../../shared/utils';
-import { TOS_VERSION } from '../../../lib/version';
 import type { AppData } from '../../../shared/types/app';
 
-const MODE_KEY = 'ganttapp-storage-mode';
 const STAMP = '2026-01-01T00:00:00.000Z';
 const SYNC_ERROR = /Cloud sync error/;
 const VIEWER_NOT_SAVED_SHOWN = 'Cloud sync error: You can only view this project, so your change was not saved.';
@@ -467,7 +470,7 @@ function trackServices() {
   });
 }
 
-// ---- The app: the Settings and Projects tabs, and a probe for what the
+// ---- The app: the Projects tab, the save notice, and a probe for what the
 // Releases tab and the project form would do to the data.
 
 type ProbeApi = {
@@ -529,7 +532,7 @@ function App() {
   useLayoutEffect(() => { selection.current = selected; });
   return (
     <>
-      <SettingsTab />
+      <SaveFailedNotice />
       <ProjectsTab
         selectedProjectId={selected}
         setSelectedProjectId={setSelected}
@@ -645,7 +648,8 @@ const renderApp = () => render(<FullWrapper><App /></FullWrapper>);
 
 /** A cloud session whose load succeeds, quiet: listeners open, their first snapshots in, the echo save settled. */
 async function openCloud() {
-  localStorage.setItem(MODE_KEY, 'cloud');
+  signedInBefore();
+  newPage();
   renderApp();
   await waitFor(() => expect(loads.some((ok) => ok)).toBe(true), { timeout: 5000 });
   await wait(400);
@@ -704,7 +708,7 @@ describe('a project created in a cloud session that loaded normally, end to end'
     probe.current = null;
     selection.current = null;
     localStorage.clear();
-    localStorage.setItem('spert_tos_accepted_version', TOS_VERSION);
+    session.signedIn = true;
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
@@ -1190,8 +1194,9 @@ describe('a project created in a cloud session that loaded normally, end to end'
       expect(onScreen()).toEqual(['Alpha', 'Beta']);
     });
 
-    it('RV3: the same, ordering 2 (the next save captures first and is acknowledged last): it heals', async () => {
-      // A control: passes before and after.
+    it('RV3: a revoke during a slow save: the eviction\'s save waits for it, and later saves succeed', async () => {
+      // Until v0.40.0 the eviction's save was captured beside the slow one, and
+      // was acknowledged last. One save at a time now (G20).
       fake.config.f14 = form;
       seed({ editor: true });
       await openCloud();
@@ -1202,8 +1207,7 @@ describe('a project created in a cloud session that loaded normally, end to end'
 
       const order = achievedOrder('p3');
       expect(order?.inFlight?.ok).toBe(true);
-      expect(order!.next!.capturedAt).toBeLessThan(order!.inFlight!.settledAt!);
-      expect(order!.next!.settledAt!).toBeGreaterThan(order!.inFlight!.settledAt!);
+      expect(order!.next!.capturedAt).toBeGreaterThanOrEqual(order!.inFlight!.settledAt!);
 
       act$(() => probe.current!.renameRelease('r3', 'Launch v2'));
       await wait(800);
@@ -1236,11 +1240,12 @@ describe('a project created in a cloud session that loaded normally, end to end'
     it.each([
       { label: 'revoked', projectId: 'p3', releaseId: 'r5', how: 'remove' as const },
       { label: 'deleted elsewhere', projectId: 'p2', releaseId: 'r3', how: 'delete' as const },
-    ])('RV5 ($label): a save in flight fails after the eviction\'s save captured; the unload does not bring the project back', async ({ projectId, releaseId, how }) => {
+    ])('RV5 ($label): a save in flight is refused after the eviction; neither what follows nor an unload brings the project back', async ({ projectId, releaseId, how }) => {
       // Fails under: D's re-queue filter. Needs the rules: without them save A
       // never fails, so the chain cannot form. Red at base only through this chain:
       // save A in flight; the eviction's save B captured; A fails and queues its
-      // data again; an unload sends it before any edit.
+      // data again; an unload sends it before any edit. Since v0.40.0 B waits for
+      // A's answer (G20).
       fake.config.f14 = form;
       seed({ editor: true });
       await openCloud();
@@ -1252,7 +1257,7 @@ describe('a project created in a cloud session that loaded normally, end to end'
 
       const order = achievedOrder(projectId);
       expect(order?.inFlight?.ok).toBe(false);
-      expect(order!.next!.capturedAt).toBeLessThan(order!.inFlight!.settledAt!);
+      expect(order!.next!.capturedAt).toBeGreaterThanOrEqual(order!.inFlight!.settledAt!);
       const before = fake.state.commits.length;
 
       act$(() => { window.dispatchEvent(new Event('pagehide')); });
@@ -1477,7 +1482,8 @@ describe('a project created in a cloud session that loaded normally, end to end'
       expect(syncErrorNow()).toBeNull();
     });
 
-    it('the last entry going clears the stored map, so it does not come back', async () => {
+    it('the last entry going leaves the stored map empty, so it does not come back', async () => {
+      // v0.40.0: each entry is written by itself, so another tab's entries are not touched; the map itself stays.
       seed();
       await openCloud();
       act$(() => { probe.current!.setProjectArchived('p1', true); });
@@ -1487,7 +1493,7 @@ describe('a project created in a cloud session that loaded normally, end to end'
       act$(() => { probe.current!.setProjectArchived('p1', false); });
       await wait(600);
 
-      expect(cloudDoc(SETTINGS)).not.toHaveProperty('projectPrefs');
+      expect(cloudDoc(SETTINGS)?.projectPrefs).toEqual({});
     });
 
     it('a viewer\'s colour and archive are saved there, with no message, and later saves succeed', async () => {
@@ -1520,7 +1526,7 @@ describe('a project created in a cloud session that loaded normally, end to end'
     it.each([
       ['a colour', () => probe.current!.setProjectColor('p1', 'teal'), { p1: { color: 'teal' } }, tileKeepsItsColor],
       ['an archive', () => probe.current!.setProjectArchived('p1', true), { p1: { archived: true } }, tileLeftTheTab],
-    ])('%s made while commits fail stays on screen, is reported in Settings, and a later edit saves it', async (_what, change, prefs, onScreenNow) => {
+    ])('%s made while commits fail stays on screen, is reported at the top of the page, and a later edit saves it', async (_what, change, prefs, onScreenNow) => {
       seed();
       await openCloud();
       fake.state.writes.length = 0;
@@ -1744,6 +1750,8 @@ describe('a project created in a cloud session that loaded normally, end to end'
     it('in local mode an import sets no owner, and every tile shows Delete', async () => {
       // A control: passes before and after.
       localStorage.setItem('ganttAppData', JSON.stringify({ projects: [{ id: 'p1', name: 'Alpha', owner: 'u3' }], releases: [] }));
+      session.signedIn = false;
+      newPage();
       renderApp();
       await waitFor(() => expect(onScreen()).toEqual(['Alpha']));
       importFile(projectExport(IMP1, false));
@@ -1853,30 +1861,54 @@ describe('a project created in a cloud session that loaded normally, end to end'
       expect(alertSpy.mock.calls).toEqual([[SNAPSHOT_NOT_SAVED]]);
     });
 
-    it('(d) a copy by a viewer of a project with snapshots: the copy is saved; the alert drops the false permission sentence', async () => {
-      // Fails at base (that sentence). Fails under: its branch for the rules'
-      // refusal; V's project-document part (the copy's own save is refused, so
-      // text (a) shows). Needs the rules. The refusal itself stays (routed).
+    it('(d) a copy made by someone who may only view another project takes its snapshots along (v0.40.0)', async () => {
+      // Until v0.40.0 the copy rewrote every snapshot of every project, so the
+      // rules refused it for the viewed one's: "its snapshots could not be
+      // copied". Now only the copy's own are written. Needs the rules.
       seed({ viewer: true, viewerSnapshot: true });
       await openCloud();
       cloneViaTile('Alpha');
       const id = idOf('Alpha - Copy (1)')!;
       await wait(1000);
 
-      expect(alertSpy.mock.calls).toEqual([[CLONE_SNAPSHOTS_REFUSED]]);
+      expect(alertSpy).not.toHaveBeenCalled();
       expect(appOps(`ganttapp_projects/${id}`)).toEqual(['set']);
+      expect(cloudSnapshotPaths().filter((p) => p.includes(id))).toHaveLength(2);
+      expect(cloudDoc('ganttapp_projects/p4/snapshots/s4')).toBeDefined();
     });
 
-    it('(d) a merge import by such a viewer: the banner says the projects were imported and the snapshots were not', async () => {
-      // Fails at base: the banner there is the bare permission error. Fails
-      // under: its branch for the rules' refusal; B (the import vanishes). Needs the rules.
+    it('(d) a copy whose snapshots the rules refuse says so, without the false permission sentence', async () => {
+      seed();
+      await openCloud();
+      fake.config.failWhen = (paths) => (paths.some((p) => p.includes('/snapshots/')) ? fake.denied() : null);
+      cloneViaTile('Alpha');
+      await wait(1000);
+
+      expect(alertSpy.mock.calls).toEqual([[CLONE_SNAPSHOTS_REFUSED]]);
+    });
+
+    it('(d) a merge import by such a viewer writes no snapshot but the file\'s, so it succeeds (v0.40.0)', async () => {
+      // Until v0.40.0 it rewrote every snapshot, and the rules refused the viewed project's. Needs the rules.
       seed({ viewer: true, viewerSnapshot: true });
       await openCloud();
-      await importAndConfirm(projectExport(IMP1, false));
+      await importAndConfirm(projectExport(IMP1, true));
+      await wait(1000);
+
+      const id = idOf('Imported Plan')!;
+      expect(bannerText()).toContain('1 project added.');
+      expect(appOps(`ganttapp_projects/${id}`)).toEqual(['set']);
+      expect(cloudSnapshotPaths().filter((p) => p.includes(id))).toHaveLength(1);
+      expect(appWritesUnder('p4')).toEqual([]);
+    });
+
+    it('(d) a merge import whose snapshots the rules refuse says the projects were imported and the snapshots were not', async () => {
+      seed();
+      await openCloud();
+      fake.config.failWhen = (paths) => (paths.some((p) => p.includes('/snapshots/')) ? fake.denied() : null);
+      await importAndConfirm(projectExport(IMP1, true));
       await wait(1000);
 
       expect(bannerText()).toContain(IMPORT_SNAPSHOTS_REFUSED);
-      expect(appOps(`ganttapp_projects/${idOf('Imported Plan')}`)).toEqual(['set']);
     });
 
     it('(d) a Replace All by such a viewer, keeping the viewer\'s project: the same banner', async () => {
@@ -1912,6 +1944,8 @@ describe('a project created in a cloud session that loaded normally, end to end'
     const stored = () => JSON.parse(localStorage.getItem('ganttAppData') ?? '{"projects":[]}') as AppData;
     async function openLocal() {
       localStorage.setItem('ganttAppData', JSON.stringify(LOCAL));
+      session.signedIn = false;
+      newPage();
       renderApp();
       await waitFor(() => expect(onScreen()).toEqual(['Alpha', 'Beta']));
     }

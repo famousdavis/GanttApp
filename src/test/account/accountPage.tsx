@@ -12,9 +12,8 @@ import { FullWrapper } from '../FullWrapper';
 import { useAppData } from '../../context/AppDataContext';
 import { TOS_VERSION } from '../../lib/version';
 import { AccountSurfaces } from '../../features/account/components/AccountSurfaces';
-import { resetControllerForTests, signInWith } from '../../features/account/lib/controller';
-import { resetSessionForTests } from '../../features/account/lib/sessionStore';
-import { resetStorageForTests } from '../../features/account/lib/storageHolder';
+import { signInWith } from '../../features/account/lib/controller';
+import { newPage } from './newPage';
 import { cloud, fakeUser } from './fakeCloud';
 
 export const release = (id: string, projectId: string) => ({
@@ -50,9 +49,7 @@ export async function run(step: () => Promise<unknown>) {
 /** A new page: what a reload keeps is the browser's storage and auth's own user. `extra` renders beside it. */
 export async function open(extra?: ReactNode, { report = true }: { report?: boolean } = {}) {
   cleanup();
-  resetControllerForTests();
-  resetSessionForTests();
-  resetStorageForTests();
+  newPage();
   render(<FullWrapper><Page /><AccountSurfaces />{extra}</FullWrapper>);
   if (report) await act(async () => { cloud.report(cloud.auth.currentUser); });
   await settle(5);

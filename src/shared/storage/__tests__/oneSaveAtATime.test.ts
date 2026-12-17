@@ -139,6 +139,17 @@ describe('what waits for the save in flight', () => {
     expect(service.hasUnsent()).toBe(false);
   });
 
+  it('a sign-out\'s flush sends again a save that failed while it waited', async () => {
+    const first = holdNextSave();
+    await rename('One');
+    await first.reached;
+    const flushed = service.flush(5000);
+    first.fail('permission-denied'); // not one that is tried again by itself
+    await flushed;
+    expect(name()).toBe('One');
+    expect(service.hasUnsent()).toBe(false);
+  });
+
   it('a flush that gets no answer gives up at its bound, with the newer edit still unsent', async () => {
     const first = holdNextSave();
     await rename('One');
@@ -234,6 +245,27 @@ describe('a page close while a save is in flight', () => {
     first.open();
     await wait(SAVED);
     expect(name()).toBe('Alpha');
+  });
+});
+
+describe('the same, with the close\'s save landing last', () => {
+  it('a change undone while the first save was in flight stays undone', async () => {
+    const opens: (() => void)[] = [];
+    cloud.ctl.beforeTransactionCommit = () => new Promise<void>((r) => { opens.push(r); });
+    await rename('One');
+    await wait(SAVED);
+    await rename('Alpha');
+    close();
+    await wait(10);
+    expect(opens).toHaveLength(2);
+    cloud.ctl.beforeTransactionCommit = null;
+    opens[0]();
+    await wait(10);
+    expect(name()).toBe('One');
+    opens[1]();
+    await wait(SAVED);
+    expect(name()).toBe('Alpha');
+    expect(service.hasUnsent()).toBe(false);
   });
 });
 

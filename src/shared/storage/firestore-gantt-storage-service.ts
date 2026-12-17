@@ -101,6 +101,8 @@ interface InFlightSave {
   pruned: Set<string>;
   /** The projects its phase 1 created, once that commit succeeded (G1b). */
   created: Project[];
+  /** Those a save sent beside it, at a close, created. Its own data may lack them. */
+  createdBeside: Project[];
   /** v0.39.3: the load it was diffed against (`loads` when it was captured). */
   load: number;
   /** Sent at a close while another save was in flight: its data stays queued too (see executeSave). */
@@ -1287,7 +1289,10 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     // not created again from data the screen still holds, and not deleted,
     // since the baseline no longer holds it.
     const data = this.withoutGone(this.withAdded(queued));
-    const baseline = this.lastSavedState;
+    // With what the saves in flight have already created: at a close, writing one whole again would drop whoever has
+    // been added to it since.
+    const baseline = this.lastSavedState && Array.from(this.inFlight)
+      .reduce((state, other) => withCreatedProjects(state, other.created), this.lastSavedState);
     const beside = this.inFlight.size > 0;
     this.sentAtClose = beside ? queued : null;
     if (!beside) this.pendingData = null;
@@ -1308,13 +1313,16 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     let settle!: () => void;
     const settled = new Promise<void>((resolve) => { settle = resolve; });
     const save: InFlightSave = {
-      data, pruned: new Set(), created: [], load: this.loads, beside, requeued: false, settled, settle,
+      data, pruned: new Set(), created: [], createdBeside: [], load: this.loads, beside, requeued: false, settled, settle,
     };
     this.inFlight.add(save);
     try {
       const skipped: ViewerSkip[] = [];
       const saved = await executeFirestoreSave(
-        this.db, this.uid, data, baseline, skipped, (created) => { save.created = created; },
+        this.db, this.uid, data, baseline, skipped, (created) => {
+          save.created = created;
+          if (beside) this.inFlight.forEach((other) => { if (other !== save) other.createdBeside.push(...created); });
+        },
       );
       this.saveLanded(save, saved, this.viewerChangeSkipped(skipped, data, baseline));
     } catch (error) {
@@ -1337,7 +1345,8 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     // the baseline: the queue still holds its data, and goes again.
     if (save.beside) this.adoptCreated(save);
     else if (save.load === this.loads) {
-      this.lastSavedState = this.withAdded(withoutProjects(saved, save.pruned));
+      const held = withCreatedProjects(saved, save.createdBeside);
+      this.lastSavedState = this.withAdded(withoutProjects(held, save.pruned));
       this.lastLoad = null; // the baseline is now this save's
     }
     this.retryAttempts = 0;

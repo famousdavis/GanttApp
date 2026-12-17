@@ -25,7 +25,7 @@ import { pageData } from './pageBridge';
 import {
   countMoved, dismiss, readRecord, recordsFor, removeRecord, removeSent, writeRecord, type UploadRecord,
 } from './records';
-import { currentSessionEnd } from './sessionEnd';
+import { currentSessionEnd, sessionGeneration } from './sessionEnd';
 import { patchSession } from './sessionStore';
 import { accountService } from './storageHolder';
 
@@ -114,12 +114,14 @@ const isHold = (id: string): boolean => readHold(id) !== null;
  */
 async function finishOne(uid: string, id: string, record: UploadRecord, ended: Promise<void>): Promise<void> {
   let there: boolean;
+  const generation = sessionGeneration();
   try {
     there = await accountHas(record.accountId, ended, CLOSE_WAIT_MS);
   } catch (e) {
     console.error('[account] a moved project could not be checked, so its copy stays here until the next visit:', codeOf(e));
     return;
   }
+  if (sessionGeneration() !== generation) return; // it ended as the answer came: nothing here is touched after that
   if (!there) {
     removeSent(uid, record.accountId); // deleted from the account since: the project here can be moved again
   } else if (isHold(id)) {

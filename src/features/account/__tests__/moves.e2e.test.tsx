@@ -26,6 +26,7 @@ import { getSaveNotice } from '../../../shared/storage/save-notice';
 import { answerUnsent, signOutByChoice } from '../lib/controller';
 import { closeResult, getAccountState, moveTicked } from '../lib/phase';
 import { listCandidates } from '../lib/candidates';
+import { endSession } from '../lib/sessionEnd';
 import { getSession } from '../lib/sessionStore';
 import { accountService } from '../lib/storageHolder';
 import { heldFor, hold } from '../lib/holds';
@@ -273,6 +274,65 @@ describe('two tabs', () => {
       await nextVisit();
       expect(storedNames()).toEqual(['Browser two']);
       expect(uploadKeys()).toEqual([]);
+    });
+  });
+
+  // Orch's check on choice 16: the dialog has closed, and the account has not answered yet.
+  describe('while Close is still asking the account', () => {
+    /** Close pressed; the answer waits until the function returned is called. */
+    async function closing() {
+      await signedIn();
+      await run(() => moveTicked('ann', ['b1']));
+      let answer = () => {};
+      const path = moved();
+      cloud.ctl.beforeRead = (p) => (p === path ? new Promise<void>((r_) => { answer = r_; }) : undefined);
+      await act(async () => { void closeResult('ann', false); });
+      await settle(10);
+      expect(getAccountState().offer.open).toBe(false);
+      return () => act(async () => { cloud.ctl.beforeRead = null; answer(); });
+    }
+    const untouched = () => {
+      expect(storedNames()).toEqual(['Browser one', 'Browser two']);
+      expect(localStorage.getItem('ganttAppSnapshots')).toContain('"s1"');
+      expect(readRecord('ann', 'b1')!.state).toBe('moved');
+      expect(readMovedLine()).toBeNull();
+    };
+    const finished = async () => {
+      await nextVisit();
+      expect(storedNames()).toEqual(['Browser two']);
+      expect(uploadKeys()).toEqual([]);
+      expect(movedPaths()).toHaveLength(1);
+    };
+
+    it('the page closes: the record is there, and the next visit finishes', async () => {
+      installFakeLocks();
+      await closing();
+      untouched();
+      cleanup();
+      installFakeLocks(); // a closed page's locks go with it
+      cloud.ctl.beforeRead = null;
+      await finished();
+    });
+
+    it('a sign-out: nothing here is removed after it, and the next sign-in finishes', async () => {
+      const answer = await closing();
+      await act(async () => { await signOutByChoice(); });
+      await settle(20);
+      expect(getSession().status).toBe('signedOut');
+      untouched();
+      await answer();
+      await settle(20);
+      untouched();
+      expect(names()).toEqual(['Browser one', 'Browser two']);
+      signedInBefore();
+      await finished();
+    });
+
+    it('the session ends in the moment the answer comes: the same', async () => {
+      const answer = await closing();
+      await act(async () => { await answer(); endSession(); }); // before anything that waited on the answer runs
+      await settle(20);
+      untouched();
     });
   });
 

@@ -248,6 +248,65 @@ describe('a page close while a save is in flight', () => {
   });
 });
 
+// Orch's checks on choice 12: a whole `set` of a project already created drops whoever was added to it since, and its history.
+describe('a page close with a new project', () => {
+  const N = 'ganttapp_projects/n1';
+  const add = async () => {
+    page = { ...page, projects: [...page.projects, { id: 'n1', name: 'New', owner: 'ann' }] };
+    await service.saveAppData(page);
+  };
+  /** Its owner shares it from another tab, which leaves a line in its history. */
+  const share = () => {
+    const was = cloud.data(N)!;
+    cloud.docs.set(N, { ...was, members: { ...(was.members as object), bob: 'editor' }, _changeLog: [{ action: 'shared elsewhere' }] });
+  };
+  const kept = () => {
+    expect(cloud.data(N)!.members).toEqual({ ann: 'owner', bob: 'editor' });
+    expect((cloud.data(N)!._changeLog as { action: string }[])[0].action).toBe('shared elsewhere');
+  };
+
+  it.each([['lands first', true], ['lands last', false]])('in the queue: created once, over both events and after, when the older save %s', async (_n, olderFirst) => {
+    const opens: (() => void)[] = [];
+    cloud.ctl.beforeTransactionCommit = () => new Promise<void>((r) => { opens.push(r); });
+    await rename('One');
+    await wait(SAVED);
+    await add();
+    window.dispatchEvent(new Event('beforeunload'));
+    close();
+    await wait(10);
+    expect(cloud.writes.filter((w) => w.path === N)).toHaveLength(1);
+    share();
+    expect(opens).toHaveLength(2);
+    cloud.ctl.beforeTransactionCommit = null;
+    opens[olderFirst ? 0 : 1]();
+    await wait(10);
+    opens[olderFirst ? 1 : 0]();
+    await wait(SAVED);
+    kept();
+    await rename('New, renamed', 'n1');
+    await wait(SAVED);
+    expect(name('n1')).toBe('New, renamed');
+    kept();
+    expect(service.hasUnsent()).toBe(false);
+  });
+
+  it('created by the save in flight, and changed since: the close changes it, and does not create it again', async () => {
+    const first = holdNextSave();
+    await add();
+    await first.reached; // the project is there; the rest of its save is not
+    share();
+    await rename('New, renamed', 'n1');
+    close();
+    await wait(10);
+    expect(name('n1')).toBe('New, renamed');
+    kept();
+    first.open();
+    await wait(SAVED);
+    expect(name('n1')).toBe('New, renamed');
+    kept();
+  });
+});
+
 describe('the same, with the close\'s save landing last', () => {
   it('a change undone while the first save was in flight stays undone', async () => {
     const opens: (() => void)[] = [];

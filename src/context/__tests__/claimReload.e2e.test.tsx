@@ -514,8 +514,7 @@ describe.each([
     if (now && document.activeElement === now) act(() => { now.blur(); });
     await sleep(300);
     expect(onScreen('A')?.name).toBe('Alpha focused');
-    // The draft was committed and saved before the account was read, as a blur would have done.
-    if (rows === 'ganttapp') expect(holder.namesRead[0]).toBe('Alpha focused');
+    // v0.40.0: the draft is not committed before the account is read. It stays in the field, under the reload.
     await laterEditSaved(rows);
     expect(inAccount('ganttapp_projects/A')?.name).toBe('Alpha focused');
   });
@@ -533,9 +532,9 @@ describe('the claim reload, around its read', () => {
     await mount();
     fake.config.readDelayMs = 300;
     claim('ganttapp');
-    await until(() => holder.reads > 0 || ctx().loading, 2000);
+    await until(() => holder.reads > 0 || ctx().reloading, 2000);
     await sleep(450); // the project list has been read; the reload is still reading
-    expect(ctx().loading).toBe(true);
+    expect(ctx().reloading).toBe(true);
     await rename('Alpha during the read'); // as an awaited action finishing now would
     await until(() => !ctx().loading && !!onScreen('S'));
     fake.config.readDelayMs = 0;
@@ -550,9 +549,9 @@ describe('the claim reload, around its read', () => {
     await mount();
     fake.config.readDelayMs = 300;
     claim('ganttapp');
-    await until(() => ctx().loading, 2000);
+    await until(() => ctx().reloading, 2000);
     await sleep(450);
-    expect(ctx().loading).toBe(true);
+    expect(ctx().reloading).toBe(true);
     const shown = ctx().data; // as a handler holding the rendered data would build it
     act(() => { ctx().updateData({ ...shown, projects: shown.projects.map(p => (p.id === 'A' ? { ...p, name: 'Alpha whole' } : p)) }); });
     await until(() => !ctx().loading && !!onScreen('S'));
@@ -567,9 +566,9 @@ describe('the claim reload, around its read', () => {
     await mount();
     fake.config.readDelayMs = 300;
     claim('ganttapp');
-    await until(() => ctx().loading, 2000);
+    await until(() => ctx().reloading, 2000);
     await sleep(450);
-    expect(ctx().loading).toBe(true);
+    expect(ctx().reloading).toBe(true);
     act(() => { ctx().setPreparedBy('Bob'); });
     await until(() => !ctx().loading && !!onScreen('S'));
     fake.config.readDelayMs = 0;
@@ -626,7 +625,7 @@ describe("the service's baseline", () => {
     await sleep(300); // its 200 ms debounce runs out while the Leave is in flight
     await act(async () => { await leaving; });
     fake.config.commitDelayMs = 0;
-    expect(await service.whenSaved(3000)).toBe(true);
+    expect(await service.whenSettled()).toBe(true);
     expect(inAccount('ganttapp_projects/A')?.name).toBe('Alpha meanwhile');
   });
 

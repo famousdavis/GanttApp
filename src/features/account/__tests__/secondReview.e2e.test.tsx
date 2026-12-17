@@ -217,9 +217,10 @@ describe('a ticked project another tab has moved (G24)', () => {
 
     localStorage.setItem('ganttAppData', JSON.stringify({ ...BROWSER, projects: [BROWSER.projects[0]] }));
     getAccountState().candidates.splice(0, 9, ...listed);
+    act(reviewCandidates);
     await run(() => moveTicked('ann', ['b2']));
     expect(movedPaths()).toHaveLength(1);
-    expect(getAccountState().offer.open).toBe(false); // nothing is left to show
+    expect(getAccountState().offer).toMatchObject({ open: false, result: null }); // nothing is left to show
   });
 
   it('moves again a kept copy that was edited since', async () => {
@@ -319,7 +320,9 @@ describe('Close, when the account cannot show the moved project (G26)', () => {
   it('gives up after 10 s of no answer, and the dialog has closed long before', async () => {
     await open();
     await signIn('ann');
+    act(reviewCandidates);
     await run(() => moveTicked('ann', ['b1']));
+    expect(getAccountState().offer.open).toBe(true);
     vi.useFakeTimers();
     cloud.ctl.beforeRead = () => new Promise<void>(() => {});
     let done = false;

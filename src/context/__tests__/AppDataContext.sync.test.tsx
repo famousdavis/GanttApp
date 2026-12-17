@@ -31,11 +31,23 @@ import { AppDataProvider, useAppData } from '../AppDataContext';
 
 type SnapshotCallback = (releases: Release[], snap: { metadata: { hasPendingWrites: boolean } }) => void;
 
+/** The cloud service's side of a reload (v0.40.0), for a service with nothing queued and nothing gone. */
+const RELOAD_METHODS = {
+  whenSettled: async () => true,
+  isSettled: () => true,
+  stageHeld: () => {},
+  noteApplied: () => {},
+  withoutGone: (data: AppData) => data,
+  onSaveLanded: () => () => {},
+  onServerReachable: () => () => {},
+};
+
 function makeStorage(mode: 'local' | 'cloud', load: AppData | null | (() => Promise<AppData | null>)) {
   const listeners = new Map<string, SnapshotCallback>();
   const unsubs: ReturnType<typeof vi.fn>[] = [];
   return {
     mode,
+    ...RELOAD_METHODS,
     loadAppData: vi.fn(typeof load === 'function' ? load : async () => structuredClone(load)),
     saveAppData: vi.fn(async (_data: AppData) => {}),
     subscribeToProject: vi.fn((projectId: string, callback: SnapshotCallback) => {
@@ -169,7 +181,7 @@ describe('AppDataContext — loading, saving and sync', () => {
 
       act(() => { window.dispatchEvent(new CustomEvent('spert:models-changed')); });
       await waitFor(() => expect(storage.loadAppData).toHaveBeenCalledTimes(2));
-      await waitFor(() => expect(result.current.loading).toBe(false));
+      await waitFor(() => expect(result.current.reloading).toBe(false));
       storage.saveAppData.mockClear();
 
       act(() => result.current.setPreparedBy('After'));
@@ -268,7 +280,7 @@ describe('AppDataContext — loading, saving and sync', () => {
       expect(activeListeners(storage)).toBe(2);
     });
 
-    it('holds no listener while a reload is in progress', async () => {
+    it('keeps its listeners through a reload, and opens each again once it has been applied', async () => {
       const reload = deferred<AppData | null>();
       const data: AppData = { projects: [project('p1')], releases: [] };
       const storage = makeStorage('cloud', data);
@@ -277,11 +289,16 @@ describe('AppDataContext — loading, saving and sync', () => {
       await waitFor(() => expect(activeListeners(storage)).toBe(1));
 
       act(() => { window.dispatchEvent(new CustomEvent('spert:models-changed')); });
-      await waitFor(() => expect(result.current.loading).toBe(true));
-      expect(activeListeners(storage)).toBe(0);
+      await waitFor(() => expect(result.current.reloading).toBe(true));
+      expect(result.current.loading).toBe(false); // in place: the page stays (v0.40.0)
+      expect(activeListeners(storage)).toBe(1);
+      expect(storage.subscribeToProject).toHaveBeenCalledTimes(1);
 
       await act(async () => { reload.resolve(structuredClone(data)); });
-      await waitFor(() => expect(activeListeners(storage)).toBe(1));
+      await waitFor(() => expect(result.current.reloading).toBe(false));
+      // So that a change made between the read of the list and now is delivered.
+      expect(storage.subscribeToProject).toHaveBeenCalledTimes(2);
+      expect(activeListeners(storage)).toBe(1);
     });
   });
 });
@@ -367,7 +384,7 @@ describe('AppDataContext — nothing reaches a storage before its load applies',
 
     act(() => { window.dispatchEvent(new CustomEvent('spert:models-changed')); });
     await waitFor(() => expect(storage.loadAppData).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitFor(() => expect(result.current.reloading).toBe(false));
     storage.saveAppData.mockClear();
 
     act(() => result.current.setPreparedBy('After'));
@@ -443,7 +460,7 @@ describe('AppDataContext — nothing reaches a storage before its load applies',
     await waitFor(() => expect(storage.loadAppData).toHaveBeenCalledTimes(2));
     act(() => { window.dispatchEvent(new CustomEvent('spert:models-changed')); });
     await waitFor(() => expect(storage.loadAppData).toHaveBeenCalledTimes(3));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitFor(() => expect(result.current.reloading).toBe(false));
 
     const stale: AppData = { projects: [project('p1')], releases: [] };
     await act(async () => { older.resolve(stale); });

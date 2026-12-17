@@ -61,10 +61,9 @@ export function MovedLineNotice() {
 /** Signed in, on Projects: this browser has projects the account does not. */
 export function CandidatesNotice() {
   const { status, user } = useSession();
-  const { unreachable, loading } = useAppData();
-  const { candidates } = useAccountState();
+  const { candidates } = useAccountState(); // none before the account's list has been read
   const n = candidates.filter(isCounted).length;
-  if (status !== 'signedIn' || !user || unreachable || loading || n === 0) return null;
+  if (status !== 'signedIn' || !user || n === 0) return null;
   return (
     <div role="status" className="sf-notice sf-notice--info">
       <p>{candidatesText(n, GA_WORDS)}</p>

@@ -590,8 +590,7 @@ describe('a read that fails', () => {
 
   it('that finds no projects while some are on the page changes nothing, and does not stop the next reload (R-G12)', async () => {
     await mount();
-    const doc = { members: {} };
-    await env.put('A', 'Alpha', 'bob', ['r1'], doc.members); // ann is no longer in it, and nothing has said so
+    await env.put('A', 'Alpha', 'bob'); // ann is no longer in it, and nothing has said so
     await claim();
     await wait(500);
     expect([shown(), page.now.reloading]).toEqual([['A:Alpha'], false]);

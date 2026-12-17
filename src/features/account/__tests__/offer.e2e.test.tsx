@@ -123,10 +123,24 @@ describe('when it opens by itself (T5)', () => {
     expect(offer()).toHaveTextContent(`${unsentChangesTo('Held for ann')}${fromSharedItem(GA_WORDS)}`);
   });
 
-  it('not when a session is only restored', async () => {
+  it('not when a session is only restored, even with unsent changes held for it', async () => {
+    hold('ann', { project: { id: 'a1', name: 'Held for ann' }, releases: [], shared: false });
     await restoreAs('ann');
     expect(offer()).toBeNull();
-    expect(notices()).toHaveTextContent(candidatesText(2, GA_WORDS));
+    expect(notices()).toHaveTextContent(candidatesText(3, GA_WORDS));
+  });
+
+  it('not after a sign-in the Terms ended, for the next person', async () => {
+    await openPage(Home);
+    await rename('b1', 'Worked on before the first sign-in');
+    cloud.docs.set('users/ann', { tosVersion: '01-01-2020' });
+    await act(async () => { cloud.report(fakeUser('ann')); }); // in another tab, before the new Terms
+    await settle(30);
+    expect(getSession()).toMatchObject({ status: 'signedOut', notice: { kind: 'terms' } });
+    await signIn('bob');
+    await settle(50);
+    expect(getSession().user?.uid).toBe('bob');
+    expect(offer()).toBeNull();
   });
 });
 

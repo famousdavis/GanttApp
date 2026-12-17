@@ -28,6 +28,8 @@ import { listCandidates } from '../lib/candidates';
 import { getSession } from '../lib/sessionStore';
 import { accountService } from '../lib/storageHolder';
 import { heldFor, hold } from '../lib/holds';
+import { readBrowserItem } from '../lib/browserStore';
+import { completeMove, newRecord } from '../lib/move';
 import { readMovedLine, readRecord, readSent } from '../lib/records';
 import { noRoomText } from '../lib/words';
 
@@ -160,6 +162,16 @@ describe('a move the account refuses', () => {
     cloud.ctl.beforeWrite = null;
     await run(() => moveTicked('ann', ['b1']));
     expect(result()!.moved).toEqual(['Browser one']);
+  });
+
+  it('one that gets no answer ends the run: the rest are not begun, and say the same (R4-09)', async () => {
+    await signedIn();
+    let tried = 0;
+    cloud.ctl.beforeWrite = () => { tried += 1; throw coded('unavailable'); };
+    await run(() => moveTicked('ann', ['b1', 'b2']));
+    expect(result()!.failed).toEqual(['Browser one', 'Browser two'].map((name) => ({ name, reason: REASON_UNREACHABLE })));
+    expect(tried).toBe(1);
+    expect(uploadKeys()).toEqual([`${PREFIX}upload:ann:b1`]);
   });
 
   it('an unfinished one whose project was edited here goes in as it was chosen, and the edited copy stays', async () => {
@@ -354,6 +366,12 @@ describe('what a move carries', () => {
     await run(() => moveTicked('ann', ['b1']));
     expect(result()).toEqual({ moved: ['Browser one'], failed: [], prefsLeft: 1 });
     expect(live.page.data.projectPrefs).not.toHaveProperty(moved().split('/')[1]);
+    // Nor does the page get it before its reload, when a save could write it.
+    const item = readBrowserItem('b1')!;
+    const direct = await completeMove('ann', 'b1', newRecord(item, 9, undefined), item.snapshots, new Promise(() => {}), true);
+    expect(direct).toMatchObject({ prefLeft: true });
+    expect(direct.moved).not.toHaveProperty('pref');
+    cloud.docs.delete(`ganttapp_projects/${direct.moved.project.id}`);
     await act(async () => { live.page.setShowMonths(true); });
     await settle(300);
     expect(cloud.data('ganttapp_settings/ann')!.showMonths).toBe(true);

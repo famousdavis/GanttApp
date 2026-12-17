@@ -521,7 +521,11 @@ describe('Export All (E9)', () => {
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     await click(button(/export all/i));
     expect(files).toHaveLength(1);
-    return JSON.parse(await new Response(files[0]).text());
+    const reader = new FileReader();
+    const read = new Promise((done) => { reader.onload = done; });
+    reader.readAsText(files[0]);
+    await read;
+    return JSON.parse(reader.result as string);
   };
 
   it('signed in: the account\'s whole workspace, marked so, with no account id in it', async () => {

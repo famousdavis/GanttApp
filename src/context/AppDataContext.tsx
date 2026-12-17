@@ -450,6 +450,9 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   // dataRef moves with it, so a second update before the next render builds on
   // this one rather than on the rendered data.
   const updateData = (next: AppData | ((latest: AppData) => AppData)) => {
+    // Between a session's change and its load, the page shows nothing and belongs to nobody: a change that arrives now
+    // (a step that had waited) was made to the place before. Kept in memory, it would hold off an empty account's load.
+    if (loadedFromRef.current === null) return;
     const before = dataRef.current;
     const newData = typeof next === 'function' ? next(before) : next;
     dataRef.current = newData;

@@ -47,6 +47,7 @@ export function createFakeCloud() {
   const auth = { currentUser: null as FakeUser | null, authStateReady: async () => {} };
   const authListeners = new Set<(u: FakeUser | null) => void>();
   let nextUser: FakeUser | null = null;
+  let popupFails: string | null = null;
   const providers: { params: Data }[] = [];
 
   const uid = () => auth.currentUser?.uid ?? '';
@@ -202,7 +203,7 @@ export function createFakeCloud() {
     },
     signInWithPopup: async () => {
       await Promise.resolve();
-      if (!nextUser) throw coded('auth/popup-closed-by-user');
+      if (popupFails || !nextUser) throw coded(popupFails ?? 'auth/popup-closed-by-user');
       report(nextUser);
       return { user: nextUser };
     },
@@ -226,9 +227,14 @@ export function createFakeCloud() {
       writes.length = 0;
       reads.length = 0;
       auth.currentUser = null;
+      authListeners.clear();
+      providers.length = 0;
+      nextUser = null;
+      popupFails = null;
       Object.assign(ctl, { online: true, failCommits: null, beforeRead: null, beforeTransactionCommit: null, beforeWrite: null });
     },
-    nextUser: (u: FakeUser | null) => { nextUser = u; },
+    nextUser: (u: FakeUser | null) => { nextUser = u; popupFails = null; },
+    failPopup: (code: string) => { popupFails = code; },
     report,
     /** What production does when a project is deleted or the person removed: its listener is refused. */
     refuseListeners: (projectId: string) => {

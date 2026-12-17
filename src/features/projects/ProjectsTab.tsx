@@ -4,7 +4,8 @@
 
 // Projects Tab: the toolbar, the grid of project tiles, and the project dialog
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { idsWithState } from '../account/lib/records';
 import type { ChangeEvent } from 'react';
 import { useProjects } from './useProjects';
 import { ShareDialog } from './ShareDialog';
@@ -170,6 +171,8 @@ export function ProjectsTab({
   const [showArchived, setShowArchived] = useState(false);
   const [colorPopoverFor, setColorPopoverFor] = useState<string | null>(null);
   const isCloudMode = storage.mode === 'cloud';
+  // Read once per place shown: a copy is kept only while signed in, and seen only signed out.
+  const keptCopies = useMemo(() => (isCloudMode ? new Set<string>() : idsWithState('kept')), [isCloudMode]);
   const isOwner = (project: Project) => Boolean(user && project.owner === user.uid);
   // v0.38.3 (A-01): Leave is offered on a cloud project whose `owner` field is
   // not this user. By the owner FIELD, never a role: a member given the role
@@ -499,6 +502,7 @@ export function ProjectsTab({
               canDelete={!isCloudMode || isOwner(project)}
               canShare={isCloudMode && isOwner(project)}
               canLeave={canLeave(project)}
+              kept={keptCopies.has(project.id)}
               onLeave={() => setLeaveConfirmProjectId(project.id)}
               dragging={draggedProjectId === project.id}
               onOpen={() => openProject(project)}

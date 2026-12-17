@@ -38,6 +38,10 @@ export function createFakeCloud() {
     failCommits: null as string | null,
     /** Runs before a read answers. */
     beforeRead: null as ((path: string) => Promise<void> | void) | null,
+    /** Runs when a transaction has read and is about to commit, before the check that nothing it read has changed. */
+    beforeTransactionCommit: null as (() => Promise<void> | void) | null,
+    /** Runs before a batch, a set or a delete is applied (not a transaction). */
+    beforeWrite: null as ((paths: string[]) => Promise<void> | void) | null,
   };
   let instance: Instance = { ended: false };
   const auth = { currentUser: null as FakeUser | null, authStateReady: async () => {} };
@@ -92,6 +96,11 @@ export function createFakeCloud() {
       l.next(l.doc ? docSnap(l.path, docs, false) : listSnap(l.path, docs, false));
     }
   });
+  const write = async (i: Instance, ops: FakeTransactionOp[]) => {
+    check(i);
+    await ctl.beforeWrite?.(ops.map((o) => o.path));
+    return commit(i, ops);
+  };
   const commit = async (i: Instance, ops: FakeTransactionOp[]) => {
     check(i);
     await Promise.resolve();
@@ -134,14 +143,14 @@ export function createFakeCloud() {
       return snap;
     }),
     setDoc: (r: Ref, data: Data, options?: { merge?: boolean; mergeFields?: string[] }) =>
-      commit(r.instance, [setOp(r.path, data, options)]),
-    deleteDoc: (r: Ref) => commit(r.instance, [{ op: 'delete', path: r.path }]),
+      write(r.instance, [setOp(r.path, data, options)]),
+    deleteDoc: (r: Ref) => write(r.instance, [{ op: 'delete', path: r.path }]),
     writeBatch: (i: Instance) => {
       const ops: FakeTransactionOp[] = [];
       return {
         set: (r: Ref, data: Data) => { ops.push(setOp(r.path, data)); },
         delete: (r: Ref) => { ops.push({ op: 'delete', path: r.path }); },
-        commit: () => commit(i, ops),
+        commit: () => write(i, ops),
       };
     },
     runTransaction: <T>(i: Instance, run: (tx: unknown) => Promise<T>) => fakeRunTransaction({
@@ -152,6 +161,7 @@ export function createFakeCloud() {
       },
       current: (path) => docs.get(path),
       commit: (ops) => commit(i, ops),
+      beforeCommit: () => ctl.beforeTransactionCommit?.(),
       isDeleteField: isDelete,
     })(i, run),
     onSnapshot: (r: Ref, a: unknown, b?: unknown, c?: unknown) => {
@@ -208,6 +218,16 @@ export function createFakeCloud() {
     get db() { return instance; },
     /** src/lib/firebase's replaceFirestore. */
     replace: async () => { instance.ended = true; instance = { ended: false }; },
+    /** Every test starts here: online, nothing failing, nobody signed in, nothing stored. */
+    reset: () => {
+      docs.clear();
+      cache.clear();
+      listeners.clear();
+      writes.length = 0;
+      reads.length = 0;
+      auth.currentUser = null;
+      Object.assign(ctl, { online: true, failCommits: null, beforeRead: null, beforeTransactionCommit: null, beforeWrite: null });
+    },
     nextUser: (u: FakeUser | null) => { nextUser = u; },
     report,
     /** What production does when a project is deleted or the person removed: its listener is refused. */

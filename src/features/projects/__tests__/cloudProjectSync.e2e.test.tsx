@@ -539,6 +539,7 @@ function App() {
         onProjectDragOver={() => {}}
         onProjectDragEnd={() => {}}
         onReplaceSnapshots={snapshots.replaceAllSnapshots}
+        onChangeSnapshots={snapshots.changeSnapshots}
       />
       <Probe />
     </>

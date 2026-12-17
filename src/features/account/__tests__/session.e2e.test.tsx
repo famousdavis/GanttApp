@@ -5,8 +5,7 @@
 // The account session end to end (v0.40.0): the real providers, page data, cloud service, session and move over the
 // in-memory cloud. Every stored byte is asserted, not a spy.
 
-import { useLayoutEffect } from 'react';
-import { act, render, screen, waitFor, cleanup } from '@testing-library/react';
+import { act, screen, waitFor, cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('firebase/firestore', async () => (await import('../../../test/account/fakeCloud')).cloud.firestore);
@@ -24,76 +23,18 @@ vi.mock('../../../lib/firebase', async () => {
   };
 });
 
-import { FullWrapper } from '../../../test/FullWrapper';
-import { useAppData } from '../../../context/AppDataContext';
-import { cloud, fakeUser } from '../../../test/account/fakeCloud';
+import { cloud } from '../../../test/account/fakeCloud';
+import {
+  BROWSER, live, movedPaths as account, names, open, rename, run, seed, settle, signIn, stored, uploadKeys,
+} from '../../../test/account/accountPage';
 import { TOS_VERSION } from '../../../lib/version';
-import { AccountSurfaces } from '../components/AccountSurfaces';
-import { answerUnsent, resetControllerForTests, signInWith, signOutByChoice } from '../lib/controller';
+import { answerUnsent, signOutByChoice } from '../lib/controller';
 import { closeResult, getAccountState, moveTicked } from '../lib/phase';
-import { getSession, resetSessionForTests } from '../lib/sessionStore';
-import { accountService, resetStorageForTests } from '../lib/storageHolder';
+import { getSession } from '../lib/sessionStore';
+import { accountService } from '../lib/storageHolder';
 import { heldFor } from '../lib/holds';
 
-const release = (id: string, projectId: string) => ({
-  id, projectId, name: id, startDate: '2026-01-01', earlyFinishDate: '2026-02-01', lateFinishDate: '2026-03-01',
-});
-const BROWSER = {
-  projects: [{ id: 'b1', name: 'Browser one' }, { id: 'b2', name: 'Browser two' }],
-  releases: [release('r1', 'b1'), release('r2', 'b2')],
-  preparedBy: 'Browser person', unknownField: 7, projectPrefs: { b1: { color: 'blue', archived: true } },
-};
-const SNAPSHOTS = [{ id: 's1', projectId: 'b1', name: 'Snap', timestamp: '2026-01-02T00:00:00.000Z', releases: [release('r1', 'b1')] }];
-
-const live = {} as { page: ReturnType<typeof useAppData> };
-function Page() {
-  const page = useAppData();
-  useLayoutEffect(() => { live.page = page; });
-  return <ul>{page.loading || page.unreachable ? null : page.data.projects.map((p) => <li key={p.id}>{p.name}</li>)}</ul>;
-}
-const names = () => live.page.data.projects.map((p) => p.name);
-const stored = () => localStorage.getItem('ganttAppData');
-const settle = (ms = 0) => act(async () => { await new Promise((r) => { setTimeout(r, ms); }); });
-
-/** Runs a step that waits on renders: React holds them back until the enclosing act ends, so each wait has its own. */
-async function run(step: () => Promise<unknown>) {
-  let done = false;
-  await act(async () => { void step().then(() => { done = true; }); });
-  for (let i = 0; i < 200 && !done; i++) await settle(5);
-  expect(done).toBe(true);
-}
-
-/** A new page: what a reload keeps is the browser's storage and auth's own user. */
-async function open() {
-  cleanup();
-  resetControllerForTests();
-  resetSessionForTests();
-  resetStorageForTests();
-  render(<FullWrapper><Page /><AccountSurfaces /></FullWrapper>);
-  await act(async () => { cloud.report(cloud.auth.currentUser); });
-  await settle(5);
-}
-async function signIn(uid: string) {
-  localStorage.setItem('spert_tos_accepted_version', TOS_VERSION);
-  cloud.nextUser(fakeUser(uid));
-  await act(async () => { await signInWith('google'); });
-  await settle(20);
-}
-const rename = (id: string, name: string) => act(async () => {
-  live.page.updateData((d) => ({ ...d, projects: d.projects.map((p) => (p.id === id ? { ...p, name } : p)) }));
-});
-
-beforeEach(() => {
-  localStorage.clear();
-  sessionStorage.clear();
-  cloud.docs.clear();
-  cloud.writes.length = 0;
-  cloud.auth.currentUser = null;
-  Object.assign(cloud.ctl, { online: true, failCommits: null, beforeRead: null });
-  localStorage.setItem('ganttAppData', JSON.stringify(BROWSER));
-  localStorage.setItem('ganttAppSnapshots', JSON.stringify(SNAPSHOTS));
-  cloud.seedProject('a1', 'Account one', 'ann', 0, [{ id: 'x1', name: 'x1' }]);
-});
+beforeEach(seed);
 afterEach(cleanup);
 
 describe('signing in and out', () => {
@@ -207,7 +148,6 @@ describe('signing in and out', () => {
 });
 
 describe('moving a project into the account', () => {
-  const account = () => Array.from(cloud.docs.keys()).filter((k) => /^ganttapp_projects\/[^/]+$/.test(k) && k !== 'ganttapp_projects/a1');
 
   it('writes a new project whole, and takes the copy out of this browser only at Close (T4)', async () => {
     await open();
@@ -280,8 +220,6 @@ describe('moving a project into the account', () => {
 });
 
 describe('a move, after the SPEC review', () => {
-  const account = () => Array.from(cloud.docs.keys()).filter((k) => /^ganttapp_projects\/[^/]+$/.test(k) && k !== 'ganttapp_projects/a1');
-  const uploadKeys = () => Object.keys(localStorage).filter((k) => k.startsWith('ganttapp_acct:upload:'));
   const unavailable = () => Promise.reject(Object.assign(new Error('x'), { code: 'unavailable' }));
 
   it('finds a project whose write landed unanswered, and never writes it again (G2)', async () => {

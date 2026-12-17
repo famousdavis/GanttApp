@@ -325,6 +325,8 @@ function Probe() {
     storage,
     updateData,
     onReplaceSnapshots: snapshots.replaceAllSnapshots,
+    onChangeSnapshots: snapshots.changeSnapshots,
+    beginImport: ctx.beginImport,
     selectedProjectId: selected,
     setSelectedProjectId: setSelected,
     appDataLoading: loading,

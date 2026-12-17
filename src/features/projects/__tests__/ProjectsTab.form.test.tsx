@@ -86,6 +86,7 @@ function renderProjectsTab(props: Partial<React.ComponentProps<typeof ProjectsTa
     onProjectDragOver: vi.fn(),
     onProjectDragEnd: vi.fn(),
     onReplaceSnapshots: vi.fn().mockResolvedValue(undefined),
+    onChangeSnapshots: vi.fn().mockResolvedValue(undefined),
     ...props,
   };
 

@@ -129,6 +129,7 @@ function renderProjectsTab(props: Partial<React.ComponentProps<typeof ProjectsTa
     onProjectDragOver: vi.fn(),
     onProjectDragEnd: vi.fn(),
     onReplaceSnapshots: vi.fn().mockResolvedValue(undefined),
+    onChangeSnapshots: vi.fn().mockResolvedValue(undefined),
     ...props,
   };
 
@@ -1257,7 +1258,7 @@ describe('ProjectsTab tiles, toolbar and dialogs (local mode)', () => {
   it('the import file input is disabled while a picked file is read', async () => {
     renderProjectsTab();
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
-    expect(fileInput.disabled).toBe(false);
+    await waitFor(() => expect(fileInput.disabled).toBe(false)); // off until the workspace has loaded
 
     pickImportFile({ _exportType: 'ganttapp-project-export', projects: [{ id: 'p2', name: 'Beta' }], releases: [] });
     // Nothing has been awaited since the pick, so the read is still pending.
@@ -1272,7 +1273,7 @@ describe('ProjectsTab tiles, toolbar and dialogs (local mode)', () => {
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     const importControl = fileInput.closest('label') as HTMLElement;
     expect(importControl).toHaveAttribute('aria-label', 'Import projects from JSON');
-    expect(importControl).toHaveAttribute('aria-disabled', 'false');
+    await waitFor(() => expect(importControl).toHaveAttribute('aria-disabled', 'false'));
 
     pickImportFile({ _exportType: 'ganttapp-project-export', projects: [{ id: 'p2', name: 'Beta' }], releases: [] });
     // Nothing has been awaited since the pick, so the read is still pending.
@@ -1439,6 +1440,7 @@ describe('ProjectsTab in cloud mode, with its contexts stood in', () => {
       onProjectDragOver: vi.fn(),
       onProjectDragEnd: vi.fn(),
       onReplaceSnapshots: vi.fn().mockResolvedValue(undefined),
+      onChangeSnapshots: vi.fn().mockResolvedValue(undefined),
     };
     const tab = () => (
       <ThemeProvider>

@@ -28,6 +28,9 @@ interface SetupOptions {
   loadSnapshotsStrict?: () => Promise<Snapshot[]>;
   updateData?: (d: AppData) => void;
   onReplaceSnapshots?: (s: Snapshot[]) => Promise<void>;
+  onChangeSnapshots?: (add: Snapshot[], remove: Snapshot[]) => Promise<void>;
+  /** Null: the account is being read, or a move runs. */
+  beginImport?: () => null;
   appDataLoading?: boolean;
   selectedProjectId?: string;
 }
@@ -37,6 +40,9 @@ function setup(opts: SetupOptions = {}) {
   const updateData: (d: AppData) => void = opts.updateData ?? vi.fn();
   const onReplaceSnapshots: (s: Snapshot[]) => Promise<void> =
     opts.onReplaceSnapshots ?? vi.fn(() => Promise.resolve());
+  const onChangeSnapshots: (add: Snapshot[], remove: Snapshot[]) => Promise<void> =
+    opts.onChangeSnapshots ?? vi.fn(() => Promise.resolve());
+  const ended = vi.fn();
   const setSelectedProjectId = vi.fn();
   const storage = {
     mode: opts.mode ?? 'local',
@@ -44,21 +50,27 @@ function setup(opts: SetupOptions = {}) {
     canWrite: () => true,
   };
 
+  let latest = data;
+  const beginImport = opts.beginImport ?? (() => ({ latest: () => latest, end: ended }));
   const { result, rerender } = renderHook(
-    (props: { dataOverride?: AppData }) =>
-      useImportState({
-        data: props.dataOverride ?? data,
+    (props: { dataOverride?: AppData }) => {
+      latest = props.dataOverride ?? data;
+      return useImportState({
+        data: latest,
         storage,
         updateData,
         onReplaceSnapshots,
+        onChangeSnapshots,
+        beginImport,
         selectedProjectId: opts.selectedProjectId ?? '',
         setSelectedProjectId,
         appDataLoading: opts.appDataLoading ?? false,
-      }),
+      });
+    },
     { initialProps: { dataOverride: undefined } as { dataOverride?: AppData } }
   );
 
-  return { result, rerender, storage, updateData, onReplaceSnapshots, setSelectedProjectId };
+  return { result, rerender, storage, updateData, onReplaceSnapshots, onChangeSnapshots, ended, setSelectedProjectId };
 }
 
 // Helpers: synthesize ChangeEvent-like objects with a File payload.
@@ -372,8 +384,8 @@ describe('useImportState — state machine', () => {
 
   it('12. applying=false after failed apply (try/finally — pitfall #27)', async () => {
     const data = makeAppData({ projects: [{ id: 'p1', name: 'Alpha' }] });
-    const onReplaceSnapshots = vi.fn().mockRejectedValue(new Error('write failed'));
-    const { result } = setup({ data, onReplaceSnapshots });
+    const onChangeSnapshots = vi.fn().mockRejectedValue(new Error('write failed'));
+    const { result, ended } = setup({ data, onChangeSnapshots });
     const file = makeFile({
       _exportType: 'ganttapp-project-export',
       projects: [{ id: 'p2', name: 'Beta' }],
@@ -388,21 +400,23 @@ describe('useImportState — state machine', () => {
     // Apply failed; banner is error; applying must have reset.
     expect(result.current.importBanner?.kind).toBe('error');
     expect(result.current.applying).toBe(false);
+    expect(ended).toHaveBeenCalledTimes(1); // and a move or a reload may go on
   });
 
   // v0.28.10 — SITE 3 GUARD. This is the reason useSnapshots.replaceAllSnapshots
-  // is deliberately left WITHOUT a try/catch while its four siblings gained one.
+  // and changeSnapshots are deliberately left WITHOUT a try/catch while their
+  // siblings gained one.
   //
-  // A rejected onReplaceSnapshots is already surfaced here, with its message, by
+  // A rejected onChangeSnapshots is already surfaced here, with its message, by
   // this hook's own catch. Catching inside the hook instead would stop the
   // rejection propagating, control would fall through to the SUCCESS banner, and
   // the user would be told the import worked while the snapshot write had failed.
   // If this test ever fails, do not "fix" the hook — read the deleted comment.
-  it('12b. rejected onReplaceSnapshots surfaces its message via the error banner (v0.28.10)', async () => {
+  it('12b. rejected onChangeSnapshots surfaces its message via the error banner (v0.28.10)', async () => {
     const quotaText = 'Storage quota exceeded. Please export your data and clear some space.';
     const data = makeAppData({ projects: [{ id: 'p1', name: 'Alpha' }] });
-    const onReplaceSnapshots = vi.fn().mockRejectedValue(new Error(quotaText));
-    const { result } = setup({ data, onReplaceSnapshots });
+    const onChangeSnapshots = vi.fn().mockRejectedValue(new Error(quotaText));
+    const { result } = setup({ data, onChangeSnapshots });
     const file = makeFile({
       _exportType: 'ganttapp-project-export',
       projects: [{ id: 'p2', name: 'Beta' }],
@@ -415,7 +429,7 @@ describe('useImportState — state machine', () => {
       result.current.handleConfirmMerge();
     });
 
-    expect(onReplaceSnapshots).toHaveBeenCalled();
+    expect(onChangeSnapshots).toHaveBeenCalled();
     expect(result.current.importBanner?.kind).toBe('error');
     // Not a generic message, and emphatically not a success banner.
     expect(result.current.importBanner?.text).toBe(quotaText);
@@ -434,8 +448,8 @@ describe('useImportState — state machine', () => {
     // calls return before they reach the apply.
     const data = makeAppData({ projects: [{ id: 'p1', name: 'Alpha' }] });
     const loadSnapshotsStrict = vi.fn(() => Promise.resolve<Snapshot[]>([]));
-    const onReplaceSnapshots = vi.fn().mockResolvedValue(undefined);
-    const { result, updateData } = setup({ data, mode: 'cloud', loadSnapshotsStrict, onReplaceSnapshots });
+    const onChangeSnapshots = vi.fn().mockResolvedValue(undefined);
+    const { result, updateData } = setup({ data, mode: 'cloud', loadSnapshotsStrict, onChangeSnapshots });
     const file = makeFile({
       _exportType: 'ganttapp-project-export',
       projects: [{ id: 'p2', name: 'Beta' }],
@@ -453,7 +467,7 @@ describe('useImportState — state machine', () => {
     expect(result.current.importBanner).toEqual({ kind: 'success', text: '1 project added.' });
     expect(loadSnapshotsStrict).toHaveBeenCalledTimes(1);
     expect(updateData).toHaveBeenCalledTimes(1);
-    expect(onReplaceSnapshots).toHaveBeenCalledTimes(1);
+    expect(onChangeSnapshots).toHaveBeenCalledTimes(1);
   });
 
   it('13b. post-commit double-click: applying state blocks second call (UI-layer guard)', async () => {
@@ -976,6 +990,77 @@ describe('useImportState — state machine', () => {
     expect(loadSnapshotsStrict).not.toHaveBeenCalled();
     expect(updateData).not.toHaveBeenCalled();
     expect(onReplaceSnapshots).not.toHaveBeenCalled();
+  });
+
+  it('31c. a merge is made on the page as it is after the snapshot load, not as it was when Merge was pressed (v0.40.0)', async () => {
+    const before = makeAppData({ projects: [{ id: 'p1', name: 'Alpha' }] });
+    let loaded: (s: Snapshot[]) => void = () => {};
+    const loadSnapshotsStrict = () => new Promise<Snapshot[]>((resolve) => { loaded = resolve; });
+    const { result, rerender, updateData, ended } = setup({ data: before, mode: 'cloud', loadSnapshotsStrict });
+    await act(async () => {
+      await result.current.handleImport(makeChangeEvent(makeFile({
+        _exportType: 'ganttapp-project-export', projects: [{ id: 'p9', name: 'Imported' }], releases: [],
+      })));
+    });
+    await act(async () => { result.current.handleConfirmMerge(); });
+    // Someone edits p1, or a listener delivers, while the snapshots are read.
+    rerender({ dataOverride: makeAppData({ projects: [{ id: 'p1', name: 'Alpha, edited' }] }) });
+    expect(ended).not.toHaveBeenCalled(); // a move and a reload still wait
+    await act(async () => { loaded([]); });
+    expect((updateData as ReturnType<typeof vi.fn>).mock.calls[0][0].projects.map((p: { name: string }) => p.name)).toEqual(['Alpha, edited', 'Imported']);
+    expect(ended).toHaveBeenCalledTimes(1);
+  });
+
+  it('31d. a merge writes only the snapshots of the projects it adds or replaces (v0.40.0)', async () => {
+    const snap = (id: string, projectId: string): Snapshot => ({ id, projectId, name: id, timestamp: '2026-01-01T00:00:00.000Z', releases: [] });
+    const data = makeAppData({ projects: [{ id: 'p1', name: 'Alpha' }, { id: 'p2', name: 'Beta' }] });
+    const { result, onChangeSnapshots, onReplaceSnapshots } = setup({
+      data, loadSnapshotsStrict: async () => [snap('keep', 'p1'), snap('old', 'p2')],
+    });
+    await act(async () => {
+      await result.current.handleImport(makeChangeEvent(makeFile({
+        _exportType: 'ganttapp-project-export',
+        projects: [{ id: 'p2', name: 'Beta' }, { id: 'p3', name: 'Gamma' }],
+        releases: [], snapshots: [snap('new2', 'p2'), snap('new3', 'p3')],
+      })));
+    });
+    act(() => { result.current.onDecisionChange('p2', 'replace'); });
+    await act(async () => { result.current.handleConfirmMerge(); });
+    expect(result.current.importBanner).toEqual({ kind: 'success', text: '1 project added, 1 replaced.' });
+    const [add, remove] = (onChangeSnapshots as ReturnType<typeof vi.fn>).mock.calls[0] as Snapshot[][];
+    expect(add.map((s) => s.id).sort()).toEqual(['new2', 'new3']);
+    expect(remove.map((s) => s.id)).toEqual(['old']);
+    expect(onReplaceSnapshots).not.toHaveBeenCalled();
+  });
+
+  it.each(['merge', 'replace-all'] as const)('31e. a %s started as a reload or a move begins changes nothing, and says so (v0.40.0)', async (mode) => {
+    const data = makeAppData({ projects: [{ id: 'p1', name: 'Alpha' }] });
+    const { result, updateData, onChangeSnapshots, onReplaceSnapshots } = setup({ data, mode: 'cloud', beginImport: () => null });
+    await act(async () => {
+      await result.current.handleImport(makeChangeEvent(makeFile({
+        _exportType: 'ganttapp-all-projects', projects: [{ id: 'p9', name: 'Imported' }], releases: [],
+      })));
+    });
+    await act(async () => {
+      if (mode === 'merge') result.current.handleConfirmMerge();
+      else result.current.handleConfirmReplaceAll();
+    });
+    expect(result.current.importBanner).toEqual({ kind: 'error', text: 'The workspace changed during import. Please try again.' });
+    [updateData, onChangeSnapshots, onReplaceSnapshots].forEach((f) => expect(f).not.toHaveBeenCalled());
+  });
+
+  it('31f. while the account is read or a move runs, a confirmed merge or replace does nothing (v0.40.0)', async () => {
+    const data = makeAppData({ projects: [{ id: 'p1', name: 'Alpha' }] });
+    const { result, updateData } = setup({ data, mode: 'cloud', appDataLoading: true });
+    await act(async () => {
+      await result.current.handleImport(makeChangeEvent(makeFile({
+        _exportType: 'ganttapp-all-projects', projects: [{ id: 'p9', name: 'Imported' }], releases: [],
+      })));
+    });
+    await act(async () => { result.current.handleConfirmMerge(); });
+    await act(async () => { result.current.handleConfirmReplaceAll(); });
+    expect(updateData).not.toHaveBeenCalled();
+    expect(result.current.importPreview).not.toBeNull();
   });
 
   it('32. no fast Replace All while the workspace is still loading: the preview shows instead', async () => {

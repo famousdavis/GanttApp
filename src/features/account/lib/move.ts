@@ -19,13 +19,14 @@ import {
 import { MAX_PROJECT_PREFS } from '../../../shared/utils/projectPrefs';
 import type { MovedProject } from '../../../shared/storage/firestore-gantt-storage-service';
 import { fingerprint, snapshotFingerprint, type Item } from './content';
-import { addSent, removeRecord, writeRecord, type UploadRecord } from './records';
+import { addSent, removeRecord, writeRecord, type SentSnapshot, type UploadRecord } from './records';
 
 /** How long one step of a move may wait on the network. */
 const STEP_BOUND_MS = 30_000;
-/** A batch holds at most 500 writes and 10 MiB. A release is under 1 KB; a snapshot can reach about 200 KB. */
+/** A batch holds at most 500 writes and 10 MiB. A release is under 1 KB; one snapshot can be as large as 1 MiB. */
 const RELEASES_PER_BATCH = 450;
 const SNAPSHOTS_PER_BATCH = 20;
+const SNAPSHOT_BYTES_PER_BATCH = 4 * 1024 * 1024;
 
 const UNREACHABLE = new Set(['unavailable', 'deadline-exceeded', 'cancelled', 'aborted', 'failed-precondition']);
 
@@ -68,6 +69,8 @@ export async function readAccountSettings(uid: string, ended: Promise<void>): Pr
   return snap.exists() ? (snap.data() as FirestoreUserSettings) : null;
 }
 
+const sizeOf = (s: Snapshot): number => new TextEncoder().encode(JSON.stringify(snapshotToFirestore(s))).length;
+
 /** `workDays`: this browser's work week, when the project has none of its own and the account's is different. */
 export function newRecord(item: Item, order: number, workDays: number[] | undefined): UploadRecord {
   const project = { ...item.project, ...(workDays && { workDays }) };
@@ -76,7 +79,7 @@ export function newRecord(item: Item, order: number, workDays: number[] | undefi
     accountId: crypto.randomUUID(), at: new Date().toISOString(), fp: fingerprint(item), state: 'pending',
     name: item.project.name, phase: 0, chunk: 0, order,
     sent: {
-      project, releases: item.releases, snapshots: item.snapshots.map((s) => ({ id: s.id, fp: snapshotFingerprint(s) })),
+      project, releases: item.releases, snapshots: item.snapshots.map((s) => ({ id: s.id, fp: snapshotFingerprint(s), bytes: sizeOf(s) })),
     },
     ...(item.pref && { pref: item.pref }),
   };
@@ -88,6 +91,23 @@ function groups<T>(items: T[], size: number): T[][] {
   return out;
 }
 
+/** Snapshots in order, at most SNAPSHOTS_PER_BATCH and SNAPSHOT_BYTES_PER_BATCH together; one over the size goes alone. */
+export function snapshotGroups(snapshots: SentSnapshot[]): SentSnapshot[][] {
+  const out: SentSnapshot[][] = [];
+  let bytes = 0;
+  snapshots.forEach((s) => {
+    const last = out[out.length - 1];
+    if (last && last.length < SNAPSHOTS_PER_BATCH && bytes + s.bytes <= SNAPSHOT_BYTES_PER_BATCH) {
+      last.push(s);
+      bytes += s.bytes;
+    } else {
+      out.push([s]);
+      bytes = s.bytes;
+    }
+  });
+  return out;
+}
+
 /** The batches of what the project holds, the same for a record every time: `chunk` counts them. */
 function contentBatches(record: UploadRecord, snapshots: Snapshot[]): ((batch: WriteBatch) => void)[] {
   const base = `ganttapp_projects/${record.accountId}`;
@@ -96,7 +116,7 @@ function contentBatches(record: UploadRecord, snapshots: Snapshot[]): ((batch: W
     ...groups(releases, RELEASES_PER_BATCH).map((group) => (batch: WriteBatch) => {
       group.forEach(({ r, order }) => batch.set(doc(db!, `${base}/releases/${r.id}`), releaseToFirestore(r, order)));
     }),
-    ...groups(record.sent.snapshots, SNAPSHOTS_PER_BATCH).map((group) => (batch: WriteBatch) => {
+    ...snapshotGroups(record.sent.snapshots).map((group) => (batch: WriteBatch) => {
       group.forEach(({ id, fp }) => {
         // Only as it was sent. One edited or deleted here since is left out, and then this browser's copy stays.
         const s = snapshots.filter((x) => x.id === id)[0];

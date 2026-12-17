@@ -10,6 +10,9 @@ import {
   KEYS, dismissedKey, keysWithPrefix, parseUploadKey, readJson, removeKey, sentKey, uploadKey, uploadPrefix, writeKey,
 } from './keys';
 
+/** `bytes`: its size when it was chosen, so a retry makes the same batches. */
+export interface SentSnapshot { id: string; fp: string; bytes: number }
+
 export interface UploadRecord {
   /** The id the project has, or will have, in the account. Minted here, so only this account can hold it. */
   accountId: string;
@@ -24,7 +27,7 @@ export interface UploadRecord {
   chunk: number;
   order: number;
   /** What is sent, so a retry completes the project as it was when the person chose it. Snapshots can be large: by id. */
-  sent: { project: Project; releases: Release[]; snapshots: { id: string; fp: string }[] };
+  sent: { project: Project; releases: Release[]; snapshots: SentSnapshot[] };
   pref?: ProjectPref;
 }
 

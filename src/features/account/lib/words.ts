@@ -3,7 +3,7 @@
 // See LICENSE file in the project root for full license text.
 
 // GanttApp's words for the account module (ACCOUNT-CONTRACT §13), and the account sentences only GanttApp says. William
-// approved every one of these on 2026-12-17; a change goes back to him.
+// approved these on 2026-12-17, but for the one marked PENDING-WORDS; a change goes back to him.
 
 import { markSegments, pluralNoun, type AppWords, type Segments } from '../../../lib/spert-account';
 
@@ -35,14 +35,16 @@ export function claimWaitingText(n: number): Segments {
   );
 }
 
+const CLAIM_REFUSED_ONE =
+  "Some of your changes couldn't be saved to your account, so the project isn't shown yet. It will appear once they're " +
+  'saved, or the next time you open GanttApp™. Changes not saved by then may be lost.';
+/** PENDING-WORDS: proposed to William by Orch-ACCT-6 on 2026-12-17, not approved. No PR opens while this mark stands. */
+const CLAIM_REFUSED_MANY =
+  "Some of your changes couldn't be saved to your account, so the projects aren't shown yet. The projects will appear " +
+  'once your changes are saved, or the next time you open GanttApp™. Changes not saved by then may be lost.';
+
 /** The same, when the account has refused some of the person's changes again. */
-export function claimRefusedText(n: number): Segments {
-  const [those, they] = n === 1 ? ["project isn't", 'It'] : ["projects aren't", 'They'];
-  return markSegments(
-    `Some of your changes couldn't be saved to your account, so the ${those} shown yet. ${they} will appear once ` +
-    "they're saved, or the next time you open GanttApp™. Changes not saved by then may be lost.",
-  );
-}
+export const claimRefusedText = (n: number): Segments => markSegments(n === 1 ? CLAIM_REFUSED_ONE : CLAIM_REFUSED_MANY);
 
 /** The About page's third data paragraph. */
 export const ABOUT_HELD_TEXT =

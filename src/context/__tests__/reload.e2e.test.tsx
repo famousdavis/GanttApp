@@ -585,6 +585,7 @@ describe('a read that fails', () => {
     env.setOnline(true); // and no `online` event
     await rename('Alpha back');
     await until(showsS, 30_000);
+    await untilSaved(); // a rename made while the read was still waiting is sent after it
     expect(await env.nameOf('A')).toBe('Alpha back');
   });
 

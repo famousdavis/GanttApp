@@ -493,6 +493,20 @@ describe('what a session leaves in this browser', () => {
     expect(names()).toEqual(['Browser one', 'Browser two', 'From the other tab']);
   });
 
+  // R-GA-1: a tab opened before v0.39.2 deletes both values when it hears of a sign-out. Modelled here on what that
+  // release was seen to do beside this one, with both trees in one window (the release's evidence).
+  it('an older tab\'s deletion at the sign-out takes nothing off this page, and the next change puts it all back', async () => {
+    await restoreAs('ann');
+    cloud.firebaseAuth.onAuthStateChanged(null, (u) => {
+      if (!u) ['ganttAppData', 'ganttAppSnapshots'].forEach((k) => localStorage.removeItem(k));
+    });
+    await signOutByHand();
+    expect(stored()).toBeNull();
+    expect(names()).toEqual(['Browser one', 'Browser two']);
+    await rename('b1', 'Browser one, again');
+    expect(storedNames()).toEqual(['Browser one, again', 'Browser two']);
+  });
+
   it('this browser\'s projects, snapshots, settings, theme and caution, byte for byte, through every turn (T2)', async () => {
     const KEPT = { 'gantt-theme': 'dark', 'ganttapp-suppress-local-warning': 'true', spert_firstRun_seen: 'true', 'ganttapp-storage-mode': 'cloud' };
     Object.entries(KEPT).forEach(([k, v]) => localStorage.setItem(k, v));

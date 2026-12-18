@@ -147,6 +147,52 @@ describe('signing in and out', () => {
   });
 });
 
+// L-1: a commit sent and never answered keeps the ended instance's `terminate()` from settling. No ending waits on it.
+// The fake's `holdCommits` does what the SDK does then; each test fails, and none hangs, with `await ended` restored.
+describe('an ending that meets a commit with no answer (L-1)', () => {
+  async function withAnUnansweredCommit() {
+    await open();
+    await signIn('ann');
+    cloud.ctl.holdCommits = true;
+    await rename('a1', 'Sent, never answered');
+    await settle(250);
+  }
+  const unanswered = () => cloud.data('ganttapp_projects/a1')!.name;
+
+  it.each(['anyway', 'keep'] as const)('by choice, answered "%s": signed out of Firebase, and no session stays', async (choice) => {
+    await withAnUnansweredCommit();
+    await act(async () => { await signOutByChoice(); });
+    expect(getSession().unsent).toEqual({ canKeep: true, room: null });
+    await act(async () => { void answerUnsent(choice); });
+    await settle(30);
+    expect(getSession()).toMatchObject({ status: 'signedOut', dialogOpen: false, signingOut: false });
+    expect(cloud.auth.currentUser).toBeNull();
+    expect(names()).toEqual(['Browser one', 'Browser two']);
+    expect(heldFor('ann')).toHaveLength(choice === 'keep' ? 1 : 0);
+    expect(unanswered()).toBe('Account one');
+  });
+
+  it('elsewhere: the notice shows, with the kept line', async () => {
+    await withAnUnansweredCommit();
+    await act(async () => { cloud.report(null); });
+    await settle(30);
+    expect(getSession()).toMatchObject({ status: 'signedOut', notice: { kind: 'elsewhere', held: true, lost: false } });
+    expect(heldFor('ann')).toHaveLength(1);
+  });
+
+  it('a change of person: the second person settles, and the first person\'s write never lands under them (T6)', async () => {
+    await withAnUnansweredCommit();
+    await signIn('bob');
+    await settle(30);
+    expect(getSession()).toMatchObject({ status: 'signedIn', user: { uid: 'bob' } });
+    expect(heldFor('ann')).toHaveLength(1);
+    cloud.ctl.holdCommits = false;
+    await settle(300);
+    expect(unanswered()).toBe('Account one');
+    expect(cloud.writes.filter((w) => w.path.startsWith('ganttapp_projects/a1'))).toEqual([]);
+  });
+});
+
 describe('moving a project into the account', () => {
 
   it('writes a new project whole, and takes the copy out of this browser only at Close (T4)', async () => {

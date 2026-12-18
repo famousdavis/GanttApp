@@ -9,6 +9,7 @@
 //   - an offline read answers from the cache, with no error; a server read (getDocFromServer) is refused `unavailable`;
 //     an offline write never settles;
 //   - a terminated instance refuses every call, its writes never settle, and a read in flight on it rejects `aborted`;
+//   - a commit sent with no answer (`holdCommits`, a stalled line) keeps the instance's `terminate()` from settling;
 //   - signOut reports `null` to the listeners BEFORE it resolves, once;
 //   - onSnapshot takes the optional options argument. A listener is NOT cut off when the document its rules read
 //     changes (the emulator does not either, production does): `refuseListeners` does it.
@@ -17,7 +18,7 @@ import { fakeRunTransaction, applyMergeFields, type FakeTransactionOp } from '..
 
 type Data = Record<string, unknown>;
 interface Ref { path: string; id: string; instance: Instance }
-interface Instance { ended: boolean }
+interface Instance { ended: boolean; unanswered: boolean }
 interface Listener { path: string; next: (snap: unknown) => void; error?: (e: unknown) => void; instance: Instance; doc: boolean }
 export interface FakeUser { uid: string; email: string; displayName: string; photoURL: null; providerData: { providerId: string }[] }
 
@@ -42,8 +43,10 @@ export function createFakeCloud() {
     beforeTransactionCommit: null as (() => Promise<void> | void) | null,
     /** Runs before a batch, a set or a delete is applied (not a transaction). */
     beforeWrite: null as ((paths: string[]) => Promise<void> | void) | null,
+    /** Every commit is sent and gets no answer: it never settles, and nor does the end of its instance. */
+    holdCommits: false,
   };
-  let instance: Instance = { ended: false };
+  let instance: Instance = { ended: false, unanswered: false };
   const auth = { currentUser: null as FakeUser | null, authStateReady: async () => {} };
   const authListeners = new Set<(u: FakeUser | null) => void>();
   let nextUser: FakeUser | null = null;
@@ -106,6 +109,7 @@ export function createFakeCloud() {
     check(i);
     await Promise.resolve();
     if (!ctl.online || i.ended) return never;
+    if (ctl.holdCommits) { i.unanswered = true; return never; }
     if (ctl.failCommits) throw coded(ctl.failCommits);
     if (!ops.every((o) => mayWrite(o.path, o))) throw coded('permission-denied');
     ops.forEach((o) => {
@@ -218,7 +222,12 @@ export function createFakeCloud() {
     docs, writes, reads, ctl, auth, providers, firestore, firebaseAuth,
     get db() { return instance; },
     /** src/lib/firebase's replaceFirestore. */
-    replace: async () => { instance.ended = true; instance = { ended: false }; },
+    replace: async () => {
+      const old = instance;
+      old.ended = true;
+      instance = { ended: false, unanswered: false };
+      if (old.unanswered) await never;
+    },
     /** Every test starts here: online, nothing failing, nobody signed in, nothing stored. */
     reset: () => {
       docs.clear();
@@ -227,11 +236,12 @@ export function createFakeCloud() {
       writes.length = 0;
       reads.length = 0;
       auth.currentUser = null;
+      instance.unanswered = false;
       authListeners.clear();
       providers.length = 0;
       nextUser = null;
       popupFails = null;
-      Object.assign(ctl, { online: true, failCommits: null, beforeRead: null, beforeTransactionCommit: null, beforeWrite: null });
+      Object.assign(ctl, { online: true, failCommits: null, beforeRead: null, beforeTransactionCommit: null, beforeWrite: null, holdCommits: false });
     },
     nextUser: (u: FakeUser | null) => { nextUser = u; popupFails = null; },
     failPopup: (code: string) => { popupFails = code; },

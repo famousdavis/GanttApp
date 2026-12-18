@@ -24,7 +24,7 @@ import { QUOTA_MESSAGE } from '../../../shared/storage/local-storage-driver';
 import { getSaveNotice } from '../../../shared/storage/save-notice';
 import { answerUnsent, signOutByChoice } from '../lib/controller';
 import { closeResult, getAccountState, moveTicked } from '../lib/phase';
-import { listCandidates } from '../lib/candidates';
+import { isCounted, listCandidates } from '../lib/candidates';
 import { endSession } from '../lib/sessionEnd';
 import { getSession } from '../lib/sessionStore';
 import { accountService } from '../lib/storageHolder';
@@ -150,7 +150,48 @@ describe('a large project', () => {
     expect(under('snapshots')).toHaveLength(SNAPS - 1);
     expect(under('snapshots')).not.toContain(`${moved()}/snapshots/s3`);
     expect(storedNames()).toEqual(['Big']);
-    // Not offered: an older tab's copy, which has no snapshots, looks the same (the tombstone's price, R-G11).
+    // Inverted in fix round 1 (L-4; contract §7.1 R1: on a mismatch the record is dropped and the item stays, a
+    // candidate again). Pinned until then as not offered ("the tombstone's price, R-G11"), which stranded the change.
+    // Its content is the account's project, with snapshots here: listed "May already be in your account", not counted.
+    expect(getAccountState().candidates).toMatchObject([{ name: 'Big', maybe: true }]);
+    expect(getAccountState().candidates.filter(isCounted)).toEqual([]);
+    expect(readSent('ann')).toEqual([]);
+    expect(readMovedLine()).toBeNull();
+  });
+
+  it.each(['a snapshot added', 'a snapshot deleted', 'its colour changed'])(
+    'a copy with %s after an interrupted move is a candidate again, not counted (L-4)', async (how) => {
+      await signedIn();
+      watchBatches(4);
+      await run(() => moveTicked('ann', ['big']));
+      const snaps = JSON.parse(localStorage.getItem('ganttAppSnapshots')!);
+      if (how === 'a snapshot added') snaps.push({ ...snaps[0], id: 'added', name: 'Added here' });
+      if (how === 'a snapshot deleted') snaps.pop();
+      localStorage.setItem('ganttAppSnapshots', JSON.stringify(snaps));
+      if (how === 'its colour changed') {
+        const data = JSON.parse(localStorage.getItem('ganttAppData')!);
+        setBrowser({ ...data, projectPrefs: { big: { color: 'red' } } });
+      }
+      watchBatches();
+      await nextVisit();
+      expect(storedNames()).toEqual(['Big']);
+      expect(uploadKeys()).toEqual([]);
+      expect(getAccountState().candidates).toMatchObject([{ name: 'Big', maybe: true }]);
+      expect(getAccountState().candidates.filter(isCounted)).toEqual([]);
+    });
+
+  it('an older tab bringing back a copy the interrupted move took away is still known by its tombstone (G11)', async () => {
+    await signedIn();
+    const before = localStorage.getItem('ganttAppData')!;
+    watchBatches(4);
+    await run(() => moveTicked('ann', ['big']));
+    watchBatches();
+    await nextVisit();
+    expect(storedNames()).toEqual([]);
+    localStorage.setItem('ganttAppData', before); // an older tab saves its copy, which has no snapshots
+    localStorage.setItem('ganttAppSnapshots', '[]');
+    await nextVisit();
+    expect(storedNames()).toEqual(['Big']);
     expect(candidates()).toEqual([]);
   });
 });

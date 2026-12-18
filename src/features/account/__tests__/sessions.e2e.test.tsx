@@ -451,9 +451,53 @@ describe('a sign-in that cannot be checked', () => {
     expect(names()).toEqual(['Browser one', 'Browser two']);
     expect(cloud.auth.currentUser).toBeNull();
     expect(sessionStorage.getItem(INVITE)).toBe('tok-3');
-    await report('ann'); // an answer that comes later still
-    expect(getSession().status).toBe('signedOut');
-    expect(cloud.auth.currentUser).toBeNull();
+    // Inverted in fix round 1 (L-2). Auth had answered before the click was handled, and the restore's own report with
+    // it: the SDK tells its listeners before `authStateReady()` resolves. A report after that is a sign-in made since,
+    // here or in another tab, and a signed-out page follows it. Pinned until then as "an answer that comes later still".
+    await report('ann');
+    expect(getSession()).toMatchObject({ status: 'signedIn', user: { uid: 'ann' } });
+    expect(cloud.auth.currentUser?.uid).toBe('ann');
+  });
+
+  it('after "Continue without signing in", the restore answering before auth is ready still signs out (L-2)', async () => {
+    cloud.docs.set('users/ann', { tosVersion: TOS_VERSION });
+    const real = cloud.auth.authStateReady;
+    try {
+      let ready: () => void = () => {};
+      cloud.auth.authStateReady = () => new Promise<void>((r) => { ready = r; });
+      await stalled();
+      await wait(8_000);
+      vi.useRealTimers();
+      await click(button(CONTINUE_WITHOUT_SIGNING_IN));
+      await report('ann'); // the restore, as the SDK gives it: to the listeners first
+      await act(async () => { ready(); });
+      await settle(30);
+      expect(getSession().status).toBe('signedOut');
+      expect(cloud.auth.currentUser).toBeNull();
+      await report('ann'); // then another tab signs in, and is followed
+      expect(getSession()).toMatchObject({ status: 'signedIn', user: { uid: 'ann' } });
+    } finally {
+      cloud.auth.authStateReady = real;
+    }
+  });
+
+  it('after "Continue without signing in" when auth could not answer, its restore can still come, and stays out (L-2)', async () => {
+    cloud.docs.set('users/ann', { tosVersion: TOS_VERSION });
+    const real = cloud.auth.authStateReady;
+    try {
+      cloud.auth.authStateReady = async () => { throw Object.assign(new Error('auth/internal-error'), { code: 'auth/internal-error' }); };
+      await stalled();
+      await wait(8_000);
+      vi.useRealTimers();
+      await click(button(CONTINUE_WITHOUT_SIGNING_IN));
+      await settle(20);
+      expect(getSession().status).toBe('signedOut');
+      await report('ann');
+      expect(getSession().status).toBe('signedOut');
+      expect(cloud.auth.currentUser).toBeNull();
+    } finally {
+      cloud.auth.authStateReady = real;
+    }
   });
 });
 

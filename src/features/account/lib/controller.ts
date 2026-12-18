@@ -164,7 +164,10 @@ async function endAccountSession(next: 'browser' | 'nextPerson', uid: string): P
     setStorage(new WaitingStorageService());
     patchSession({ status: 'restoring', user: null, unsent: null, signingOut: false, restoreTimedOut: false });
   }
-  await ended;
+  // Never awaited (L-1): a commit of the ended instance that gets no answer keeps its end from settling, and every
+  // ending's last step (the Firebase sign-out, the notice, the next person) must not wait on it. The new instance is
+  // already in place, and `replaceFirestore` reports its own failure.
+  void ended;
 }
 
 /**
@@ -348,8 +351,10 @@ export async function continueWithoutSigningIn(): Promise<void> {
   // "Loading..." until auth has answered: a stored session can take it 30 s.
   patchSession({ signingOut: true, restoreTimedOut: false });
   let uid: string | null = null;
+  let answered = false;
   try {
     await auth?.authStateReady();
+    answered = true;
     uid = auth?.currentUser?.uid ?? null;
   } catch (e) {
     console.error('[account] auth could not answer:', codeOf(e));
@@ -357,6 +362,11 @@ export async function continueWithoutSigningIn(): Promise<void> {
   await endAccountSession('browser', uid ?? '');
   patchSession({ announcement: signedOutAnnouncement(GA_WORDS) });
   if (uid) await signOutOfFirebase();
+  // Auth has answered, and the restore's own reports are handled: a later report is a sign-in made since, here or in
+  // another tab, which this page follows (L-2). When auth could not answer, its restore can still come: it stays out.
+  if (!answered) return;
+  await chain;
+  continuedSignedOut = false;
 }
 
 export function retryRestore(): void {

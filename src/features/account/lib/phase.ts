@@ -130,6 +130,9 @@ async function finishOne(uid: string, id: string, record: UploadRecord, ended: P
   } else {
     const outcome = removeBrowserItem(id, record.fp);
     if (outcome === 'removed') countMoved();
+    // Changed here since it was sent: it stays, a candidate again (§7.1 R1), so the finished move's tombstone must not
+    // hide it. It is judged on its content: listed "May already be in your account" when the account holds its like.
+    if (outcome === 'changed') removeSent(uid, record.accountId);
     if (outcome === 'refused') return; // the next settle tries again
   }
   removeRecord(uid, id);

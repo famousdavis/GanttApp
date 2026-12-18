@@ -28,6 +28,7 @@ import {
 } from '../../../lib/spert-account';
 import { signOutByChoice } from '../lib/controller';
 import { hold } from '../lib/holds';
+import { recordsFor } from '../lib/records';
 import { getSession } from '../lib/sessionStore';
 import { GA_WORDS } from '../lib/words';
 
@@ -325,6 +326,55 @@ describe('the result', () => {
     await click(within(offer()!).getAllByRole('button', { name: CLOSE })[0]);
     await settle(50);
     expect(storedNames()).toEqual(['Browser two']);
+  });
+
+  // L-3: the box's state goes with every way of closing, and each result screen starts with it unticked (D21).
+  const ways: [string, () => Promise<void>][] = [
+    ['Close', () => click(closeButton())],
+    ['×', () => click(within(offer()!).getAllByRole('button', { name: CLOSE })[0])],
+    ['Escape', async () => { await act(async () => { fireEvent.keyDown(offer()!, { key: 'Escape' }); }); await settle(30); }],
+    ['the backdrop', async () => { await act(async () => { fireEvent.mouseDown(screen.getByTestId('account-backdrop')); }); await settle(30); }],
+  ];
+  const keepBox = () => within(offer()!).getByRole('checkbox', { name: new RegExp(`^${KEEP_A_COPY}`) });
+
+  it.each(ways)('"Keep a copy" ticked, closed by %s: both copies stay here, marked kept (L-3)', async (_, close) => {
+    await restoreAs('ann');
+    await review();
+    await tick(SELECT_ALL);
+    await move(2);
+    await tick(new RegExp(`^${KEEP_A_COPY}`));
+    await close();
+    await settle(50);
+    expect(offer()).toBeNull();
+    expect(storedNames()).toEqual(['Browser one', 'Browser two']);
+    expect(recordsFor('ann').map((r) => [r.id, r.record.state])).toEqual([['b1', 'kept'], ['b2', 'kept']]);
+  });
+
+  it.each(ways)('"Keep a copy" not ticked, closed by %s: both copies leave this browser (L-3)', async (_, close) => {
+    await restoreAs('ann');
+    await review();
+    await tick(SELECT_ALL);
+    await move(2);
+    expect(keepBox()).not.toBeChecked();
+    await close();
+    await settle(50);
+    expect(offer()).toBeNull();
+    expect(storedNames()).toEqual([]);
+    expect(uploadKeys()).toEqual([]);
+  });
+
+  it('a second move after a first one kept starts with the box unticked (L-3, D21)', async () => {
+    await moveOne('Browser one');
+    await tick(new RegExp(`^${KEEP_A_COPY}`));
+    await click(closeButton());
+    await settle(50);
+    await review();
+    await tick('Browser two');
+    await move(1);
+    expect(keepBox()).not.toBeChecked();
+    await click(closeButton());
+    await settle(50);
+    expect(storedNames()).toEqual(['Browser one']);
   });
 
   it('"Keep a copy" leaves it here, marked signed out', async () => {

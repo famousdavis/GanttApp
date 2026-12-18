@@ -74,9 +74,10 @@ function Choose({ user, candidates, firstVisit, moving }: {
   );
 }
 
-function Result({ user, result }: { user: SessionUser; result: MoveResult }) {
+function Result({ user, result, keep, setKeep }: {
+  user: SessionUser; result: MoveResult; keep: boolean; setKeep: (on: boolean) => void;
+}) {
   const { colors } = useTheme();
-  const [keep, setKeep] = useState(false);
   return (
     <>
       {result.moved.length > 0 && (
@@ -113,15 +114,19 @@ function Result({ user, result }: { user: SessionUser; result: MoveResult }) {
 export function MoveDialog() {
   const { user } = useSession();
   const { candidates, offer } = useAccountState();
+  // The result whose Keep box is ticked. Held here, so ×, Escape and the backdrop close as Close does (L-3); and tied to
+  // the result, so each new result screen starts unticked (D21) although this component stays mounted while closed.
+  const [keptFor, setKeptFor] = useState<MoveResult | null>(null);
   if (!user || !offer.open) return null;
   const { result, moving, firstVisit } = offer;
+  const keep = result !== null && keptFor === result;
   return (
     <AccountModal
       title={uploadTitle(GA_WORDS)} busy={moving}
-      onClose={() => (result ? void closeResult(user.uid, false) : closeOffer())}
+      onClose={() => (result ? void closeResult(user.uid, keep) : closeOffer())}
     >
       {result
-        ? <Result user={user} result={result} />
+        ? <Result user={user} result={result} keep={keep} setKeep={(on) => setKeptFor(on ? result : null)} />
         : <Choose user={user} candidates={candidates} firstVisit={firstVisit} moving={moving} />}
     </AccountModal>
   );

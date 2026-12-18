@@ -190,7 +190,7 @@ AuthProvider > StorageProvider > ThemeProvider > AppDataProvider
 - **The session runs outside React** (`controller.ts`), so the order of each step is the order of the code. Auth reports are handled one at a time. A generation number is raised when a session ends, and checked after every await.
 - **A page with the hint** (`ganttapp_acct:hint`: a session lived here) starts `restoring` and shows neither place's projects. After 8 s it offers Try again and Continue without signing in.
 - **Becoming signed in** over this browser's projects: commit the focused field while this browser is still where the page saves; close the write target and empty memory; go to Projects; then the cloud service becomes the storage, and loads. A change that arrives while the write target is closed is dropped.
-- **Ending a session**: by choice (with a flush of up to 5 s and a question if something is unsent), because the Terms changed, elsewhere (another tab, a revoked session), or by a change of person. All share `endAccountSession`, which disposes the service, replaces the Firestore instance and resets memory. ⚠️ `signOut()` is the **last** step: Firebase calls the auth listener with `null` before `signOut` resolves.
+- **Ending a session**: by choice (with a flush of up to 5 s and a question if something is unsent), because the Terms changed, elsewhere (another tab, a revoked session), or by a change of person. All share `endAccountSession`, which disposes the service, replaces the Firestore instance and resets memory. ⚠️ Nothing waits for the old instance to end: a commit that gets no answer keeps `terminate()` from settling. ⚠️ `signOut()` is the **last** step: Firebase calls the auth listener with `null` before `signOut` resolves.
 - **No step changes or removes `ganttAppData` or `ganttAppSnapshots`.** Until v0.39.2 a sign-out could delete them.
 - **Unsent changes** can be kept as *holds*: whole projects, from the page's memory, under the account's uid. The next sign-in offers each as a new project.
 - **The account cannot be reached**: the page says so and tries again every 15 s and on `online`. It never shows an empty list instead; every account read that the SDK answered from its cache is refused.
@@ -202,9 +202,9 @@ Only from the move dialog, only what is ticked, and always as a **new** project:
 1. The account's Web Lock; every save of the page is held (`beginMove`), and a reload or an import under way ends first.
 2. The project document alone (its children's rules read it); its releases, at most 450 to a batch; its snapshots, at most 20 and 4 MiB; its colour and archive, as one entry merged into the settings. No other setting is ever written by a move.
 3. After each batch the record says how far it got. The next visit goes on from there and writes nothing twice.
-4. At the result screen's Close, the copy here goes only once the server has shown the account's project, and only if it still is exactly what was sent. "Keep a copy" keeps it, marked.
+4. At the result screen's Close (or ×, Escape, the backdrop), the copy here goes only once the server has shown the account's project, and only if it still is exactly what was sent. "Keep a copy" keeps it, marked.
 
-A tombstone of what was sent (`ganttapp_acct:sent:{uid}`) keeps a copy that an older tab brings back from being offered again.
+A tombstone of what was sent (`ganttapp_acct:sent:{uid}`) keeps a copy that an older tab brings back from being offered again. A copy changed here after it was sent loses its tombstone at Close, and is a candidate again.
 
 ## Data Flow
 

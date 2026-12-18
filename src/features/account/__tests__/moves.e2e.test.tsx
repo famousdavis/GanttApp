@@ -188,6 +188,8 @@ describe('a large project', () => {
     watchBatches();
     await nextVisit();
     expect(storedNames()).toEqual([]);
+    // Edited in the account since, so the copy's content no longer equals it: only the tombstone can know it.
+    cloud.docs.set(moved(), { ...cloud.data(moved())!, name: 'Edited in the account' });
     localStorage.setItem('ganttAppData', before); // an older tab saves its copy, which has no snapshots
     localStorage.setItem('ganttAppSnapshots', '[]');
     await nextVisit();

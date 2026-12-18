@@ -491,9 +491,15 @@ describe('the dialogs and notices, as rendered (U3, U5, U6, R16, U8–U11, U14, 
   });
 
   it('U8 (§6.3): a restored session whose owed record fails says nothing of setup; only a sign-in here does', async () => {
+    // Owed, and the account holds no record yet: the write is tried after the settle, and refused.
+    signedInBefore();
     localStorage.setItem('ganttapp_acct:tosPending', JSON.stringify({ uid: 'ann', version: TOS_VERSION }));
     cloud.ctl.failCommits = 'unavailable';
-    await restoreAs('ann');
+    cloud.auth.currentUser = fakeUser('ann');
+    await openPage(Home);
+    await settle(300);
+    expect(cloud.data('users/ann')).toBeUndefined();
+    expect(localStorage.getItem('ganttapp_acct:tosPending')).not.toBeNull(); // still owed: the write was tried and failed
     expect(getSession()).toMatchObject({ status: 'signedIn', setupFailed: false });
     await click(chip());
     expect(dialog().textContent).not.toContain(words(SETUP_FAILED));
@@ -564,6 +570,12 @@ describe('the dialogs and notices, as rendered (U3, U5, U6, R16, U8–U11, U14, 
     await settle(60);
     expect(readMovedLine()?.n).toBe(1);
     const line = plain(movedLine(1, new Date().toLocaleDateString(), GA_WORDS));
+    // Read at a render: the page is opened again, still signed in.
+    cleanup();
+    cloud.auth.currentUser = fakeUser('ann');
+    await openPage(Home);
+    await settle(300);
+    expect(getSession().status).toBe('signedIn');
     expect(notices().textContent).not.toContain(line);
     await act(async () => { await signOutByChoice(); });
     await settle(30);

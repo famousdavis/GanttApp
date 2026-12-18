@@ -2,6 +2,7 @@
 // Licensed under the GNU General Public License v3.0.
 // See LICENSE file in the project root for full license text.
 
+import { PAGE_SETTING_KEYS, initialPageSettings } from '../../shared/utils/page-settings';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { ReactNode } from 'react';
@@ -705,6 +706,10 @@ describe('AppDataContext', () => {
       expect(result.current.showColorSettings).toBe(false);
       expect(result.current.exportAttribution).toBeUndefined();
       expect(result.current.globalWorkDays).toEqual([1, 2, 3, 4, 5]);
+      // Every row of the one table of saved settings (v0.40.0).
+      const exposed = result.current as unknown as Record<string, unknown>;
+      const settings = initialPageSettings();
+      PAGE_SETTING_KEYS.forEach((key) => expect([key, exposed[key]]).toEqual([key, settings[key]]));
     });
 
     it('does NOT write cleared defaults to localStorage (save effect suppressed)', async () => {

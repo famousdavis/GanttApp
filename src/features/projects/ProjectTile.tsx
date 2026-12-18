@@ -13,6 +13,7 @@
 // v0.38.3 (A-01): in Delete's place, a member who is not the project's owner
 // sees Leave project.
 
+import { KEPT_COPY_MARKER } from '../../lib/spert-account';
 import type { DragEvent } from 'react';
 import type { Project, ProjectColor } from '../../shared/types';
 import { formatDateMDY, getEffectiveWorkDays, getWorkDayWarning } from '../../shared/utils';
@@ -63,6 +64,8 @@ export interface ProjectTileProps {
   canShare: boolean;
   /** v0.38.3: a cloud project this user is a member of and not the owner of. */
   canLeave?: boolean;
+  /** v0.40.0: a copy kept here of a project that was moved into an account. */
+  kept?: boolean;
   dragging: boolean;
   onOpen: () => void;
   onDelete: () => void;
@@ -93,6 +96,7 @@ export function ProjectTile({
   canDelete,
   canShare,
   canLeave = false,
+  kept = false,
   dragging,
   onOpen,
   onDelete,
@@ -165,6 +169,7 @@ export function ProjectTile({
         )}
         {canLeave && onLeave && <LeaveIconButton onClick={onLeave} />}
       </div>
+      {kept && <p className="pt-meta">{KEPT_COPY_MARKER}</p>}
       <p className="pt-meta" id={metaId}>
         <span>{releaseCountText(releaseCount)}</span>
         {project.finishDate && (

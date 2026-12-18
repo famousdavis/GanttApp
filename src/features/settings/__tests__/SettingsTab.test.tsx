@@ -66,15 +66,18 @@ describe('SettingsTab', () => {
     expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
   });
 
-  it('renders Storage section', () => {
+  // v0.40.0: signing in and out, and where projects are kept, are the account button's (ACCOUNT-CONTRACT §11.2).
+  it('has no sign-in, sign-out, account or storage choice', () => {
     render(<SettingsTab />, { wrapper: FullWrapper });
-    expect(screen.getByText('Storage')).toBeTruthy();
+    expect(screen.queryAllByRole('radio')).toEqual([]);
+    expect(screen.queryByRole('button', { name: /sign (in|out)/i })).toBeNull();
+    expect(screen.queryByText(/^(Storage|Account|Cloud Storage)$/)).toBeNull();
+    expect(screen.queryByText(/Download All Projects/)).toBeNull();
   });
 
-  it('renders Local and Cloud radio buttons', () => {
+  it('always shows the notification choice: the caution it turns off is this browser\'s', () => {
     render(<SettingsTab />, { wrapper: FullWrapper });
-    expect(screen.getByText('Local (browser only)')).toBeTruthy();
-    expect(screen.getByText('Cloud (sync across devices)')).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: /Warn me on startup when using local storage/ })).toBeChecked();
   });
 
   it('renders Export Attribution section', () => {
@@ -86,37 +89,6 @@ describe('SettingsTab', () => {
     render(<SettingsTab />, { wrapper: FullWrapper });
     expect(screen.getByPlaceholderText(/Jane Smith/)).toBeTruthy();
     expect(screen.getByPlaceholderText(/student ID, email, or team name/)).toBeTruthy();
-  });
-
-  it('has Local radio checked by default', () => {
-    render(<SettingsTab />, { wrapper: FullWrapper });
-    const radios = screen.getAllByRole('radio');
-    const localRadio = radios.find(r => (r as HTMLInputElement).value === 'local') as HTMLInputElement;
-    expect(localRadio.checked).toBe(true);
-  });
-
-  it('disables Cloud radio when Firebase is unavailable', () => {
-    render(<SettingsTab />, { wrapper: FullWrapper });
-    const radios = screen.getAllByRole('radio');
-    const cloudRadio = radios.find(r => (r as HTMLInputElement).value === 'cloud') as HTMLInputElement;
-    expect(cloudRadio.disabled).toBe(true);
-  });
-
-  it('shows Firebase unavailable message when Firebase is not configured', () => {
-    render(<SettingsTab />, { wrapper: FullWrapper });
-    expect(screen.getByText(/Firebase is not configured/)).toBeTruthy();
-  });
-
-  it('does not show sign-in buttons when Firebase is unavailable', () => {
-    render(<SettingsTab />, { wrapper: FullWrapper });
-    expect(screen.queryByText('Sign in with Google')).toBeNull();
-    expect(screen.queryByText('Sign in with Microsoft')).toBeNull();
-  });
-
-  it('does not render a separate Account section', () => {
-    render(<SettingsTab />, { wrapper: FullWrapper });
-    // Auth UI is now integrated into the Storage section — no separate "Account" heading
-    expect(screen.queryByText('Account')).toBeNull();
   });
 
   describe('Work Week section (v15.0)', () => {
@@ -135,8 +107,7 @@ describe('SettingsTab', () => {
       expect(dayButtons).toHaveLength(7);
     });
 
-    it('renders in both local and cloud modes', () => {
-      // Default render is local mode — verify section is present
+    it('is always shown', () => {
       render(<SettingsTab />, { wrapper: FullWrapper });
       expect(screen.getByText('Work Week')).toBeTruthy();
       expect(screen.getByRole('group', { name: 'Work week selector' })).toBeTruthy();

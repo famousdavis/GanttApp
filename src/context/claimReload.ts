@@ -2,25 +2,11 @@
 // Licensed under the GNU General Public License v3.0.
 // See LICENSE file in the project root for full license text.
 
-// v0.39.3: the pieces of the invitation-claim reload that need no React.
-// AppDataContext's `spert:models-changed` handler uses them; see the rule there.
+// The pieces of a reload that need no React (v0.39.3). AppDataContext uses them;
+// the rule is in reloadDriver.ts.
 
 import type { AppData } from '../shared/types';
 import { THIS_APP_ID } from '../lib/claim-wording';
-
-/**
- * How long the claim reload waits for this page's saves to land before it
- * reads the account. An ordinary save lands within a second (its 200 ms
- * debounce and one transaction). A save that failed for a passing reason is
- * tried again 2 s later, then 4 s after that, so 10 s takes in two retries.
- * A save still not landed by then is offline or refused: the SDK's own
- * transaction attempts take about 9.8 s against an unreachable server
- * (measured at v0.36.1), and a reload read then would fail or answer from the
- * cache. At the bound the reload is not applied. The screen stays as it is,
- * the queued save keeps its retries, and the claimed project appears at the
- * next load (the next page load or sign-in).
- */
-export const CLAIM_RELOAD_SAVED_BOUND_MS = 10_000;
 
 /**
  * Whether a `spert:models-changed` detail may claim something for this app.
@@ -37,7 +23,7 @@ export function claimsThisApp(detail: unknown): boolean {
 
 /**
  * Commit a focused field's draft, as a blur does: a buffered field commits on
- * blur, and otherwise at the reload's unmount, after the account is read.
+ * blur. At a page close, a sign-in and a sign-out.
  */
 export function commitFocusedField(): void {
   if (typeof document === 'undefined') return;

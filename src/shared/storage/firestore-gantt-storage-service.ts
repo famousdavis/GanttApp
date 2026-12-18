@@ -10,7 +10,7 @@
 import type { GanttStorageService, StorageMode } from '../types/storage';
 import type { AppData } from '../types/app';
 import type { Snapshot } from '../types/snapshots';
-import type { Project, Release } from '../types/models';
+import type { Project, ProjectPref, Release } from '../types/models';
 import type {
   FirestoreProjectMeta,
   FirestoreRelease,
@@ -43,6 +43,7 @@ import { sanitizeFirebaseError } from '../utils/validation';
 import { cloudOrder, type CloudSetAsideReport } from '../utils/cloud-load-guards';
 import { noteCloudSetAside, clearCloudSetAsideNotices } from './cloud-load-notices';
 import { executeFirestoreSave, type ViewerSkip } from './firestore-save-executor';
+import { unsentChangesOf, type UnsentChanges } from './unsent-changes';
 import { unsentReleaseIds } from './unsent-release-changes';
 import {
   removeCollaborator as removeCollaboratorFn,
@@ -52,12 +53,11 @@ import {
 } from './firestore-sharing';
 import { getRevokeInvite, getResendInvite, auth } from '../../lib/firebase';
 import { MAX_SNAPSHOTS_TOTAL, MAX_SNAPSHOTS_PER_PROJECT } from './snapshot-limits';
-import { CLOUD_LOAD_FAILED_MESSAGE, CloudDataNotLoadedError } from './cloud-data-not-loaded';
+import { CloudDataNotLoadedError, SessionEndedError } from './cloud-data-not-loaded';
 import { ProjectNotSavedError, VIEWER_CHANGE_NOT_SAVED_MESSAGE } from './cloud-not-saved';
 import { SnapshotsNotLoadedError } from './snapshots-not-loaded';
 
 const DEBOUNCE_MS = 200; // v0.27.0 (Pass 3, D1): reduced from 500ms
-const SAVED_POLL_MS = 50; // v0.39.3: how often whenSaved looks again
 
 // A save that failed for a reason that passes (offline, a timeout, a
 // transaction that kept meeting other writes) is tried again by itself: after
@@ -78,6 +78,22 @@ export function isRetryableSaveError(error: unknown): boolean {
 
 type ReleaseCallback = (releases: Release[], snapshot: QuerySnapshot) => void;
 
+/** A project a move created, as the move wrote it. */
+export interface MovedProject {
+  project: Project;
+  releases: Release[];
+  pref?: ProjectPref;
+}
+
+/** The account as the last applied load read it, for telling which of this browser's projects it already holds. */
+export interface AccountRows {
+  data: AppData;
+  /** Projects read with a write of this page's own not yet confirmed by the server: no evidence the account has them. */
+  unconfirmed: Set<string>;
+  /** When that read began. */
+  readAt: number;
+}
+
 /** A save between its capture and its settlement. */
 interface InFlightSave {
   data: AppData;
@@ -85,10 +101,20 @@ interface InFlightSave {
   pruned: Set<string>;
   /** The projects its phase 1 created, once that commit succeeded (G1b). */
   created: Project[];
+  /** Those a save sent beside it, at a close, created. Its own data may lack them. */
+  createdBeside: Project[];
   /** v0.39.3: the load it was diffed against (`loads` when it was captured). */
   load: number;
+  /** Sent at a close while another save was in flight: its data stays queued too (see executeSave). */
+  beside: boolean;
+  /** It failed, and its data is the queue again. */
+  requeued: boolean;
   settled: Promise<void>;
+  settle: () => void;
 }
+
+/** What lets a save start: the queue's turn, a page close, or the last send before a move holds the rest. */
+type SaveMoment = 'queue' | 'close' | 'move';
 
 /** A listener asked for on a project the baseline does not hold yet (B). */
 interface DeferredListener {
@@ -118,6 +144,43 @@ function withoutProjects(data: AppData, projectIds: Set<string>): AppData {
   };
 }
 
+/** `data` with a moved project, its releases and its colour and archive added at the end, unless it has them. */
+export function withMovedProject(data: AppData, { project, releases, pref }: MovedProject): AppData {
+  if (data.projects.some(p => p.id === project.id)) return data;
+  const projectPrefs = pref && !data.projectPrefs?.[project.id]
+    ? { ...data.projectPrefs, [project.id]: pref } : data.projectPrefs;
+  return {
+    ...data,
+    projects: [...data.projects, project],
+    releases: [...data.releases, ...releases],
+    ...(projectPrefs && { projectPrefs }),
+  };
+}
+
+/** One read of the account. */
+interface CloudRead {
+  data: AppData;
+  unconfirmed: Set<string>;
+  nextOrder: number;
+}
+
+const isUnconfirmed = (d: { metadata?: { hasPendingWrites?: boolean } }): boolean => !!d.metadata?.hasPendingWrites;
+
+function requireServer(snap: { metadata?: { fromCache?: boolean } }): void {
+  if (snap.metadata?.fromCache) throw Object.assign(new Error('Answered from the cache.'), { code: 'unavailable' });
+}
+
+/** `work`'s value, or undefined once `ms` have passed. */
+async function withBound<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), ms); });
+  try {
+    return await Promise.race([work, bound]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface CloudGanttStorageService extends GanttStorageService {
   subscribeToProject(
     projectId: string,
@@ -141,12 +204,46 @@ export interface CloudGanttStorageService extends GanttStorageService {
   resendInvite(tokenId: string): Promise<void>;
   flushPendingWrites(): Promise<void>;
   /**
-   * v0.39.3: resolves true once no save is queued (waiting for its debounce,
-   * its retry, or a Leave), and none is in flight; false at `boundMs`, or when
-   * the service is disposed. Judged from the queued data and the saves in
-   * flight, never from the timers, which are not cleared when they fire.
+   * Resolves true once nothing is queued or in flight and no move or Leave
+   * runs, with no time limit; false when the service is disposed. Judged from
+   * those, never from the timers. A queue that nothing will send (refused with
+   * a code that is never retried) is sent again once; refused again, it waits
+   * for the person's next change, and `onRefused(true)` says so.
    */
-  whenSaved?(boundMs: number): Promise<boolean>;
+  whenSettled?(onRefused?: (refused: boolean) => void): Promise<boolean>;
+  /** Sends what is queued and waits for every save in flight, for at most `boundMs`. */
+  flush(boundMs: number): Promise<void>;
+  /** What the page holds that has not reached the account: whole projects, and whether anything else (settings, a deletion, an order) is unsent. */
+  unsentChanges(): UnsentChanges;
+  /** What the page shows while a reload reads: sent at a close or a flush. Null when the hold ends. */
+  stageHeld(data: AppData | null): void;
+  /** Run at a page close, before anything is sent: commits a focused field's draft. */
+  setUnloadCommit(commit: (() => void) | null): void;
+  /** Calls `cb` each time a save lands, until the function returned is called. */
+  onSaveLanded(cb: () => void): () => void;
+  /** Calls `cb` once, when the server next answers a listen on this person's settings document. */
+  onServerReachable(cb: () => void): () => void;
+  /** Before a move writes anything: sends the queue, holds every save, and waits for those in flight. */
+  beginMove(boundMs: number): Promise<void>;
+  /** A project the move has completely written joins what saves are compared with, protected until the page has it. */
+  endMove(moved: MovedProject): void;
+  /** Once per beginMove, in the caller's `finally`: saves resume. */
+  finishMove(): void;
+  /** The page has applied this load: protection from a move ends. */
+  noteApplied(loaded: AppData): void;
+  /** The account as the last load read it. Null before one. */
+  accountRows(): AccountRows | null;
+  /** The next position at the end of the account's project list. */
+  takeNextOrder(): number;
+  /** `data` without the projects evicted here. */
+  withoutGone(data: AppData): AppData;
+  /** Whether whenSettled would resolve now. Between its answer and its caller's next step, a move or an import can begin. */
+  isSettled?(): boolean;
+  /**
+   * An import is about to read the snapshots and change the page. Null while a move runs: it must wait. Otherwise a
+   * move and a reload wait for it, until the function returned is called.
+   */
+  beginImport(): (() => void) | null;
   /**
    * Cancel pending debounced save without executing. Pending edits discarded.
    * Used by sign-out and cloud→local switch when we want to abandon in-flight
@@ -174,8 +271,6 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     previous: AppData | null;
     previousDelivered: Map<string, Release[]>;
   } | null = null;
-  // True while the message last reported is this service's failed-load one.
-  private reportingLoadFailure = false;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingData: AppData | null = null;
   private unsubscribers: (() => void)[] = [];
@@ -186,10 +281,13 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
   private retryAttempts = 0;
   private disposed = false;
   private onSaveResult?: (error: string | null) => void;
-  // Every save between its capture and its settlement. Two can be in flight
-  // at once: executeSave does not serialise. The snapshot wait (S), the
-  // revoke filter (D) and the unsent-changes guard (H) all read it.
+  // The save between its capture and its settlement. One at a time (v0.40.0,
+  // see executeSave); only a page close sends a second. The snapshot wait (S),
+  // the revoke filter (D) and the unsent-changes guard (H) all read it.
   private inFlight = new Set<InFlightSave>();
+  // The queued data a close has already sent beside a save in flight: the
+  // second of beforeunload and pagehide does not send it again.
+  private sentAtClose: AppData | null = null;
   // B: listeners asked for on projects the baseline does not hold yet.
   private deferred = new Set<DeferredListener>();
   // H: per project, the releases of the last snapshot its listener delivered
@@ -203,13 +301,38 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
   // again). Between the eviction and React applying the revoke event, the
   // screen's data still holds the project while the baseline does not, so a
   // save of it would otherwise write it as new.
-  private gone = new Set<string>();
+  // v0.40.0: the value is the number of loads begun by then. A load that began
+  // before the eviction may still hold the project: it is left out of that
+  // load's result and the mark stays (see loadAppData).
+  private gone = new Map<string, number>();
+  private loadsBegun = 0;
   // v0.39.3: the number of loads adopted. A save whose answer arrives after a
   // later load was adopted does not install its data as the baseline: that
   // data was read from the screen before the load, so a project the load
   // brought (a shared project) would look new to every later save, and the
   // rules would refuse them all.
   private loads = 0;
+  // v0.40.0: moves in progress. While any is, every save is held.
+  private moving = 0;
+  // Imports under way. A move begins, and a reload reads, only once there is
+  // none: an import writes what it read before its own wait.
+  private importing = 0;
+  // Snapshot writes not yet answered. They cannot be held for a later sign-in.
+  private snapshotWrites = new Set<Promise<unknown>>();
+  // Projects a move created, until the page's data carries them or a load is
+  // applied: every save whose data lacks one gets it back, because a save from
+  // a screen that does not show it yet would delete it.
+  private added = new Map<string, MovedProject>();
+  // The stuck queue has been sent again once (see whenSettled).
+  private resent = false;
+  private settleWaiters = new Set<() => void>();
+  private heldData: AppData | null = null;
+  private unloadCommit: (() => void) | null = null;
+  private landedListeners = new Set<() => void>();
+  private rows: AccountRows | null = null;
+  private nextOrder = 0;
+  private endSession: () => void = () => {};
+  private readonly ended = new Promise<void>((resolve) => { this.endSession = resolve; });
 
   constructor(
     db: Firestore,
@@ -229,16 +352,8 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     // Known limitations:
     //   - onSnapshot listeners may not resume after bfcache restoration.
     //   - executeSave is fire-and-forget; a fast mobile OS kill can interrupt.
-    this.beforeUnloadHandler = () => {
-      if (this.pendingData) {
-        this.executeSave().catch(() => {});
-      }
-    };
-    this.pageHideHandler = () => {
-      if (this.pendingData) {
-        this.executeSave().catch(() => {});
-      }
-    };
+    this.beforeUnloadHandler = () => this.sendAtClose();
+    this.pageHideHandler = () => this.sendAtClose();
     // Back online: a queued save waiting for its retry goes now.
     this.onlineHandler = () => {
       if (!this.pendingData || !this.retryTimer) return;
@@ -255,30 +370,22 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
   // --- GanttStorageService interface ---
 
   async loadAppData(): Promise<AppData | null> {
+    // Saving is refused until a load succeeds; the page shows that it could
+    // not reach the account. A failed reload after a good load changes nothing:
+    // saves continue against that load.
+    this.loadsBegun += 1;
+    const began = this.loadsBegun;
+    const readAt = Date.now();
     try {
-      const appData = await this.readCloudAppData();
-      if (appData) this.adopt(appData);
+      const read = await this.readCloudAppData();
+      if (!read || this.disposed) return null;
+      const evictedSince = new Set<string>();
+      this.gone.forEach((at, id) => { if (at >= began) evictedSince.add(id); });
+      const appData = withoutProjects(read.data, evictedSince);
+      this.adopt(appData, { data: appData, unconfirmed: read.unconfirmed, readAt }, read.nextOrder);
       return appData;
     } catch (error) {
       console.error('Failed to load cloud data:', sanitizeFirebaseError(error));
-      // Saving is refused until a load succeeds; say so, or edits look saved
-      // when they are not. A failed reload after a good load changes nothing:
-      // saves continue against that load.
-      if (!this.lastSavedState) this.reportLoadFailure();
-      return null;
-    }
-  }
-
-  /**
-   * What loadAppData returns, read without adopting it: the data saves are
-   * compared with, the load that may be set aside and the failed-load report
-   * stay as they are.
-   */
-  async readAppData(): Promise<AppData | null> {
-    try {
-      return await this.readCloudAppData();
-    } catch (error) {
-      console.error('Failed to read cloud data:', sanitizeFirebaseError(error));
       return null;
     }
   }
@@ -287,15 +394,13 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
    * AppDataContext did not apply this load (see GanttStorageService), so put
    * back the baseline from before it. Only the latest load can be set aside:
    * once a newer load or a save has replaced it, it is no longer the baseline.
-   * With nothing to put back (a first load), saving stays refused, and that is
-   * reported as a failed load.
+   * With nothing to put back (a first load), saving stays refused.
    */
   setAsideLoad(loaded: AppData): void {
     if (!this.lastLoad || this.lastLoad.returned !== loaded) return;
     this.lastSavedState = this.lastLoad.previous;
     this.lastDelivered = this.lastLoad.previousDelivered;
     this.lastLoad = null;
-    if (!this.lastSavedState) this.reportLoadFailure();
   }
 
   canWrite(): boolean {
@@ -306,6 +411,9 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     // Refused, silently, until a load has succeeded (see lastSavedState).
     if (!this.canWrite()) return;
     this.pendingData = data;
+    this.resent = false;
+    // The page's data carries these now, so they need no protection.
+    data.projects.forEach(p => this.added.delete(p.id));
     // A project gone from the screen has no listener to compare with.
     this.lastDelivered.forEach((_releases, projectId) => {
       if (!data.projects.some(p => p.id === projectId)) this.lastDelivered.delete(projectId);
@@ -318,17 +426,14 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
       this.debounceTimer = null;
       this.executeSave();
     }, DEBOUNCE_MS);
+    this.notifySettle();
   }
 
   /** Immediate save — bypasses debounce for structural mutations. */
   async saveAppDataImmediate(data: AppData): Promise<void> {
     if (!this.canWrite()) return;
     this.pendingData = data;
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
-    }
-    await this.executeSave();
+    await this.flushPendingWrites();
   }
 
   async loadSnapshots(): Promise<Snapshot[]> {
@@ -400,8 +505,27 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     }
   }
 
-  async saveSnapshots(snapshots: Snapshot[]): Promise<void> {
+  /**
+   * Every snapshot write runs here: it counts as unsent until it is answered,
+   * and it ends with the session, because a write (or a wait for a save) of an
+   * ended Firestore instance never settles.
+   */
+  private async snapshotWrite<T>(write: () => Promise<T>): Promise<T> {
     this.refuseUntilLoaded();
+    const work = this.untilEnded(write());
+    this.snapshotWrites.add(work);
+    try {
+      return await work;
+    } finally {
+      this.snapshotWrites.delete(work);
+    }
+  }
+
+  saveSnapshots(snapshots: Snapshot[]): Promise<void> {
+    return this.snapshotWrite(() => this.replaceEverySnapshot(snapshots));
+  }
+
+  private async replaceEverySnapshot(snapshots: Snapshot[]): Promise<void> {
     const byProject = new Map<string, Snapshot[]>();
     for (const snap of snapshots) {
       const group = byProject.get(snap.projectId) ?? [];
@@ -433,44 +557,60 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     await batch.commit();
   }
 
-  async addSnapshot(snapshot: Snapshot): Promise<Snapshot[] | null> {
-    this.refuseUntilLoaded();
-    await this.waitForFirstSaves([snapshot.projectId]);
-    const all = await this.loadSnapshots();
-    if (all.length >= MAX_SNAPSHOTS_TOTAL) return null;
-
-    const projectCount = all.filter(s => s.projectId === snapshot.projectId).length;
-    if (projectCount >= MAX_SNAPSHOTS_PER_PROJECT) return null;
-
-    const ref = doc(this.db, `ganttapp_projects/${snapshot.projectId}/snapshots/${snapshot.id}`);
-    await setDoc(ref, snapshotToFirestore(snapshot));
-
-    all.push(snapshot);
-    return all;
+  changeSnapshots(add: Snapshot[], remove: Snapshot[] = []): Promise<void> {
+    return this.snapshotWrite(async () => {
+      await this.waitForFirstSaves(add.map(s => s.projectId));
+      // One whose project is leaving with the same change is not deleted: the
+      // rules refuse it once the project's document is gone, and everything
+      // else in the batch with it.
+      const now = this.newestData() ?? this.lastSavedState;
+      const staying = new Set(now?.projects.map(p => p.id));
+      const deletes = remove.filter(s => staying.has(s.projectId));
+      if (add.length + deletes.length === 0) return;
+      const batch = writeBatch(this.db);
+      deletes.forEach(s => batch.delete(this.snapshotRef(s)));
+      add.forEach(s => batch.set(this.snapshotRef(s), snapshotToFirestore(s)));
+      await batch.commit();
+    });
   }
 
-  async deleteSnapshot(snapshotId: string): Promise<Snapshot[]> {
-    this.refuseUntilLoaded();
-    const all = await this.loadSnapshots();
-    const toDelete = all.find(s => s.id === snapshotId);
-    if (toDelete) {
-      await deleteDoc(
-        doc(this.db, `ganttapp_projects/${toDelete.projectId}/snapshots/${snapshotId}`)
-      );
-    }
-    return all.filter(s => s.id !== snapshotId);
+  private snapshotRef({ projectId, id }: Pick<Snapshot, 'projectId' | 'id'>) {
+    return doc(this.db, `ganttapp_projects/${projectId}/snapshots/${id}`);
   }
 
-  async deleteSnapshotsForProject(projectId: string): Promise<Snapshot[]> {
-    this.refuseUntilLoaded();
-    const all = await this.loadSnapshots();
-    const toDelete = all.filter(s => s.projectId === projectId);
-    const batch = writeBatch(this.db);
-    for (const snap of toDelete) {
-      batch.delete(doc(this.db, `ganttapp_projects/${projectId}/snapshots/${snap.id}`));
-    }
-    await batch.commit();
-    return all.filter(s => s.projectId !== projectId);
+  addSnapshot(snapshot: Snapshot): Promise<Snapshot[] | null> {
+    return this.snapshotWrite(async () => {
+      await this.waitForFirstSaves([snapshot.projectId]);
+      const all = await this.loadSnapshots();
+      if (all.length >= MAX_SNAPSHOTS_TOTAL) return null;
+
+      const projectCount = all.filter(s => s.projectId === snapshot.projectId).length;
+      if (projectCount >= MAX_SNAPSHOTS_PER_PROJECT) return null;
+
+      await setDoc(this.snapshotRef(snapshot), snapshotToFirestore(snapshot));
+
+      all.push(snapshot);
+      return all;
+    });
+  }
+
+  deleteSnapshot(snapshotId: string): Promise<Snapshot[]> {
+    return this.snapshotWrite(async () => {
+      const all = await this.loadSnapshots();
+      const toDelete = all.find(s => s.id === snapshotId);
+      if (toDelete) await deleteDoc(this.snapshotRef(toDelete));
+      return all.filter(s => s.id !== snapshotId);
+    });
+  }
+
+  deleteSnapshotsForProject(projectId: string): Promise<Snapshot[]> {
+    return this.snapshotWrite(async () => {
+      const all = await this.loadSnapshots();
+      const batch = writeBatch(this.db);
+      all.filter(s => s.projectId === projectId).forEach(s => batch.delete(this.snapshotRef(s)));
+      await batch.commit();
+      return all.filter(s => s.projectId !== projectId);
+    });
   }
 
   // --- Cloud-specific methods (delegated) ---
@@ -527,6 +667,10 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
         callback(releases, querySnapshot);
       },
       (error) => {
+        // As the success path: a refusal because the person changed or signed
+        // out says nothing about the project, and evicting it would prune
+        // what the end of the session is about to hold.
+        if (this.disposed || auth?.currentUser?.uid !== this.uid) return;
         const message = sanitizeFirebaseError(error);
         // v0.38.3 (A-01): a denial for a project this user is leaving, or has
         // left, is the leave taking effect, and may arrive before the leave's
@@ -596,8 +740,9 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
       // After it: the project leaves every cache here and the screen, as a
       // revoke does, with no cloud delete; the held save, without it, goes.
       // Refused: the held save goes as it was, and nothing else changed.
-      if (left) this.evict(projectId);
+      if (left) this.evict(projectId, true);
       this.releaseSaves();
+      this.notifySettle();
     }
   }
 
@@ -623,24 +768,212 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
 
   // --- Lifecycle ---
 
+  /** Sends the queue now, once the save in flight has been answered. */
   async flushPendingWrites(): Promise<void> {
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
-    }
-    if (this.pendingData) {
-      await this.executeSave();
-    }
+    this.takeHeld();
+    if (this.inFlight.size > 0) await this.savesSettled();
+    this.clearDebounce();
+    await this.executeSave();
   }
 
-  async whenSaved(boundMs: number): Promise<boolean> {
-    const deadline = Date.now() + boundMs;
+  async flush(boundMs: number): Promise<void> {
+    const sent = this.sendEverything().catch(() => {});
+    await withBound(Promise.race([sent, this.ended]), boundMs);
+  }
+
+  private async sendEverything(): Promise<void> {
+    await this.until(() => !this.holding());
+    await this.flushPendingWrites();
+    await this.savesSettled();
+    await Promise.all(Array.from(this.snapshotWrites, write => write.catch(() => {})));
+  }
+
+  async whenSettled(onRefused?: (refused: boolean) => void): Promise<boolean> {
     while (!this.disposed) {
-      if (!this.pendingData && this.inFlight.size === 0) return true;
-      if (Date.now() >= deadline) return false;
-      await new Promise<void>((resolve) => { setTimeout(resolve, SAVED_POLL_MS); });
+      if (this.isSettled()) return true;
+      const stuck = !!this.pendingData && !this.debounceTimer && !this.retryTimer && this.isIdle();
+      if (stuck && !this.resent) {
+        this.resent = true;
+        void this.executeSave();
+        continue;
+      }
+      onRefused?.(stuck);
+      await this.nextChange();
     }
     return false;
+  }
+
+  isSettled(): boolean {
+    return !this.disposed && !this.pendingData && this.isIdle();
+  }
+
+  private isIdle(): boolean {
+    return this.inFlight.size === 0 && this.moving === 0 && this.leaving.size === 0 && this.importing === 0;
+  }
+
+  beginImport(): (() => void) | null {
+    if (this.moving > 0) return null;
+    this.importing += 1;
+    let over = false;
+    return () => {
+      if (over) return;
+      over = true;
+      this.importing -= 1;
+      this.notifySettle();
+    };
+  }
+
+  private nextChange(): Promise<void> {
+    return new Promise<void>((resolve) => { this.settleWaiters.add(resolve); });
+  }
+
+  /** Resolves once `ready` holds, judged at each change of what whenSettled judges, or when the service is disposed. */
+  private async until(ready: () => boolean): Promise<void> {
+    while (!this.disposed && !ready()) await this.nextChange();
+  }
+
+  /** Called at every change of what whenSettled judges. */
+  private notifySettle(): void {
+    const waiters = Array.from(this.settleWaiters);
+    this.settleWaiters.clear();
+    waiters.forEach(wake => wake());
+  }
+
+  /** The page's data as it was last given here and not answered: staged, queued, or in flight. Null when there is none. */
+  private newestData(): AppData | null {
+    const saves = Array.from(this.inFlight);
+    return this.heldData ?? this.pendingData ?? (saves.length > 0 ? saves[saves.length - 1].data : null);
+  }
+
+  unsentChanges(): UnsentChanges {
+    const newest = this.newestData();
+    const snapshots = this.snapshotWrites.size > 0;
+    if (!newest || !this.lastSavedState) return { projects: [], other: snapshots };
+    const unsent = unsentChangesOf(
+      this.withoutGone(this.withAdded(newest)), this.lastSavedState, this.lastDelivered, this.uid,
+    );
+    return { projects: unsent.projects, other: unsent.other || snapshots };
+  }
+
+  stageHeld(data: AppData | null): void {
+    this.heldData = data && this.canWrite() ? data : null;
+  }
+
+  setUnloadCommit(commit: (() => void) | null): void {
+    this.unloadCommit = commit;
+  }
+
+  onSaveLanded(cb: () => void): () => void {
+    this.landedListeners.add(cb);
+    return () => { this.landedListeners.delete(cb); };
+  }
+
+  // The app's own listeners report changes to data, not a return to the
+  // server, so after an outage with nothing to deliver nothing else would say
+  // the account answers again. Offline this listen reports only the cache.
+  onServerReachable(cb: () => void): () => void {
+    let stop: (() => void) | null = null;
+    let done = false;
+    const end = () => { done = true; stop?.(); };
+    stop = onSnapshot(
+      doc(this.db, `ganttapp_settings/${this.uid}`),
+      { includeMetadataChanges: true },
+      (snap) => {
+        if (done || snap.metadata.fromCache) return;
+        end();
+        cb();
+      },
+      () => {},
+    );
+    if (done) stop();
+    return end;
+  }
+
+  accountRows(): AccountRows | null {
+    return this.rows;
+  }
+
+  takeNextOrder(): number {
+    this.nextOrder += 1;
+    return this.nextOrder - 1;
+  }
+
+  withoutGone(data: AppData): AppData {
+    return withoutProjects(data, new Set(Array.from(this.gone.keys())));
+  }
+
+  /** At a close: the focused field's draft is committed, then the queue, or what a reload holds, is sent. */
+  private sendAtClose(): void {
+    try {
+      this.unloadCommit?.();
+    } catch (e) {
+      console.error('Could not commit the focused field at the close:', e instanceof Error ? e.message : 'unknown');
+    }
+    this.takeHeld();
+    // A move holds every save, but there is no later for this one. What the move has finished goes with it.
+    void this.executeSave('close');
+  }
+
+  private takeHeld(): void {
+    if (this.pendingData || !this.heldData) return;
+    this.pendingData = this.heldData;
+    this.heldData = null;
+  }
+
+  /** `work`, or a SessionEndedError when the session ends first: a write of an ended Firestore instance never settles. */
+  private untilEnded<T>(work: Promise<T>): Promise<T> {
+    work.catch(() => {});
+    return Promise.race([work, this.ended.then((): never => { throw new SessionEndedError(); })]);
+  }
+
+  async beginMove(boundMs: number): Promise<void> {
+    this.moving += 1;
+    if (this.holding()) this.holdSaves();
+    this.notifySettle();
+    const settled = this.untilEnded(this.sendBeforeMove()).then(() => true);
+    if (!(await withBound(settled, boundMs))) throw Object.assign(new Error('The saves in progress did not finish.'), { code: 'unavailable' });
+  }
+
+  /**
+   * An import under way ends first, with the saves it makes: what it wrote may hold the move's project or not. Then the
+   * queue goes once more, after the save in flight. What is queued from then on waits for finishMove.
+   */
+  private async sendBeforeMove(): Promise<void> {
+    await this.until(() => this.importing === 0);
+    this.holdSaves();
+    await this.savesSettled();
+    await this.executeSave('move');
+    await this.savesSettled();
+  }
+
+  endMove(moved: MovedProject): void {
+    this.added.set(moved.project.id, moved);
+    if (this.lastSavedState) this.lastSavedState = this.withAdded(this.lastSavedState);
+    if (this.pendingData) this.pendingData = this.withAdded(this.pendingData);
+  }
+
+  finishMove(): void {
+    this.moving = Math.max(0, this.moving - 1);
+    this.releaseSaves();
+    this.notifySettle();
+  }
+
+  noteApplied(loaded: AppData): void {
+    // As the load holds them; one it lacks was deleted elsewhere since the move, and no save may create it again.
+    const held = new Map(loaded.projects.map(p => [p.id, p] as [string, Project]));
+    Array.from(this.added.entries()).forEach(([id, moved]) => {
+      const project = held.get(id);
+      if (project) this.added.set(id, { ...moved, project, releases: loaded.releases.filter(r => r.projectId === id) });
+      else this.added.delete(id);
+    });
+    if (this.pendingData) this.pendingData = this.withAdded(this.pendingData);
+    this.added.clear();
+  }
+
+  private withAdded(data: AppData): AppData {
+    const held = new Set(data.projects.map(p => p.id));
+    const missing = Array.from(this.added.values()).filter(m => !held.has(m.project.id) && !this.gone.has(m.project.id));
+    return missing.reduce(withMovedProject, data);
   }
 
   /**
@@ -650,12 +983,11 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
    * writes rather than commit them with about-to-be-revoked credentials.
    */
   cancelPendingSaves(): void {
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
-    }
+    this.clearDebounce();
     this.pendingData = null;
+    this.heldData = null;
     this.clearRetry();
+    this.notifySettle();
   }
 
   dispose(): void {
@@ -673,10 +1005,7 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     // v0.29.10: the notices named this account's projects.
     clearCloudSetAsideNotices();
 
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
-    }
+    this.clearDebounce();
 
     for (const unsub of this.unsubscribers) {
       unsub();
@@ -703,6 +1032,12 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     this.lastSavedState = null;
     this.lastLoad = null;
     this.pendingData = null;
+    this.sentAtClose = null;
+    this.heldData = null;
+    this.added.clear();
+    this.rows = null;
+    this.endSession();
+    this.notifySettle();
   }
 
   // --- Private ---
@@ -725,11 +1060,13 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
   /**
    * The project leaves this service and the screen, with no cloud delete: by
    * a Leave, or a revoke (the listener's permission-denied). Idempotent: a
-   * second call for the same project does nothing.
+   * second call for the same project does nothing. `byChoice`: this person
+   * left it, so a change of theirs to it that goes with it is not reported.
    */
-  private evict(projectId: string): void {
+  private evict(projectId: string, byChoice = this.leaving.has(projectId)): void {
     if (this.gone.has(projectId)) return;
-    this.gone.add(projectId);
+    const lost = !byChoice && this.unsentChanges().projects.some(p => p.project.id === projectId);
+    this.gone.set(projectId, this.loadsBegun);
     // v0.27.0 (Pass 5, I2): prune driver state BEFORE dispatching the
     // eviction event. Without this, the next executeFirestoreSave diff
     // would treat the revoked project as "removed" and delete it, which
@@ -752,28 +1089,41 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     const without = new Set([projectId]);
     if (this.lastSavedState) this.lastSavedState = withoutProjects(this.lastSavedState, without);
     if (this.pendingData) this.pendingData = withoutProjects(this.pendingData, without);
+    if (this.heldData) this.heldData = withoutProjects(this.heldData, without);
+    this.added.delete(projectId);
+    // v0.40.0: a save refused for this project (changed here after it was
+    // deleted or left elsewhere) is never retried, and would hold up every
+    // other change in it. Without the project, it goes.
+    this.releaseSaves();
 
     // Notify AppDataContext and useSnapshots to evict in-memory state.
     // Event name is 'ganttapp:' prefixed — app-scoped, not suite-wide.
     if (typeof window !== 'undefined') {
       window.dispatchEvent(
-        new CustomEvent('ganttapp:project-revoked', { detail: { projectId } }),
+        new CustomEvent('ganttapp:project-revoked', { detail: { projectId, lost } }),
       );
     }
   }
 
-  /** v0.38.3: no save fires while a Leave is in flight; its data stays queued. */
+  /** Whether a Leave or a move holds every save back. A move waiting for an import does not yet. */
+  private holding(): boolean {
+    return this.leaving.size > 0 || (this.moving > 0 && this.importing === 0);
+  }
+
+  /** No save fires while a Leave or a move runs; its data stays queued. */
   private holdSaves(): void {
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
-    }
+    this.clearDebounce();
     this.clearRetry();
   }
 
-  /** v0.38.3: once no Leave is in flight, a save held meanwhile goes. */
+  private clearDebounce(): void {
+    if (this.debounceTimer) clearTimeout(this.debounceTimer);
+    this.debounceTimer = null;
+  }
+
+  /** Once no Leave or move runs, a save held meanwhile goes. */
   private releaseSaves(): void {
-    if (this.disposed || this.leaving.size > 0 || !this.pendingData || this.debounceTimer) return;
+    if (this.disposed || this.holding() || !this.pendingData || this.debounceTimer) return;
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
       this.executeSave();
@@ -781,12 +1131,7 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
   }
 
   private report(message: string | null): void {
-    this.reportingLoadFailure = message === CLOUD_LOAD_FAILED_MESSAGE;
     this.onSaveResult?.(message);
-  }
-
-  private reportLoadFailure(): void {
-    if (!this.disposed) this.report(CLOUD_LOAD_FAILED_MESSAGE);
   }
 
   /** Snapshot writes throw, so the action that asked can say it did not happen. */
@@ -798,29 +1143,31 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
    * Take a load's result as the data later saves are compared with, keeping
    * the baseline it replaces in case AppDataContext does not apply this load.
    */
-  private adopt(appData: AppData): void {
+  private adopt(appData: AppData, rows: AccountRows, nextOrder: number): void {
     this.loads += 1;
     this.lastLoad = { returned: appData, previous: this.lastSavedState, previousDelivered: this.lastDelivered };
     this.lastSavedState = structuredClone(appData);
-    // A project evicted here that this load holds again (the owner added this
-    // user back) is saved again.
+    this.rows = rows;
+    this.nextOrder = Math.max(this.nextOrder, nextOrder);
+    // A project evicted here before this load began, which it holds again (the
+    // owner added this user back), is saved again.
     appData.projects.forEach(p => this.gone.delete(p.id));
     // What the listeners last delivered described the baseline this load replaces.
     this.lastDelivered = new Map();
-    // A good load clears this service's own failed-load report, and only
-    // that: a failed save's message stays until a save succeeds.
-    if (this.reportingLoadFailure) this.report(null);
   }
 
   /**
    * Read the projects, their releases and the settings. Null when the signed-in
-   * user changes during the reads; a failed read throws. Changes nothing.
+   * user changes during the reads; a failed read throws, and so does one
+   * answered from the cache (v0.40.0): offline, the SDK answers from it with no
+   * error, and the account would show as empty, or as it was. Changes nothing.
    */
-  private async readCloudAppData(): Promise<AppData | null> {
+  private async readCloudAppData(): Promise<CloudRead | null> {
     // Step 1: List projects via the shared member-scoped helper (v0.22.1).
-    const memberDocs = await this.listMemberProjects();
+    const memberDocs = await this.listMemberProjects(true);
     // v0.27.0 (Pass 6, I1a): bail if user changed during the await.
     if (auth?.currentUser?.uid !== this.uid) return null;
+    const unconfirmed = new Set(memberDocs.filter(isUnconfirmed).map(d => d.id));
     const projects: { id: string; meta: FirestoreProjectMeta }[] =
       memberDocs.map(d => ({ id: d.id, meta: d.data() }));
 
@@ -835,6 +1182,8 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
       );
       // v0.27.0 (Pass 6, I1a): bail mid-loop if user changed.
       if (auth?.currentUser?.uid !== this.uid) return null;
+      requireServer(releasesSnap);
+      if (releasesSnap.docs.some(isUnconfirmed)) unconfirmed.add(project.id);
       releasesMap.set(
         project.id,
         releasesSnap.docs.map(d => ({ id: d.id, data: d.data() as FirestoreRelease }))
@@ -845,10 +1194,11 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     const settingsDoc = await getDoc(doc(this.db, `ganttapp_settings/${this.uid}`));
     // v0.27.0 (Pass 6, I1a): final uid check before returning data.
     if (auth?.currentUser?.uid !== this.uid) return null;
+    requireServer(settingsDoc);
     const settings = settingsDoc.exists() ? (settingsDoc.data() as FirestoreUserSettings) : null;
 
     // Reconstruct flat AppData
-    return {
+    const data: AppData = {
       projects: projects.map(p => firestoreToProject(p.id, p.meta, this.reportSetAside)),
       releases: projects.flatMap(p => {
         const entries = releasesMap.get(p.id) ?? [];
@@ -856,6 +1206,8 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
       }),
       ...((settings ? userSettingsToAppData(settings) : {}) as Partial<AppData>),
     };
+    const last = projects.length > 0 ? cloudOrder(projects[projects.length - 1].meta.order) : -1;
+    return { data, unconfirmed, nextOrder: Math.max(last + 1, projects.length) };
   }
 
   /**
@@ -873,7 +1225,7 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
    * Extracted in v0.22.1 to dedupe the preamble previously inlined in
    * loadAppData, loadSnapshots, and saveSnapshots.
    *
-   * `fromServer` (loadSnapshotsStrict): throw SnapshotsNotLoadedError when the
+   * `fromServer` (every account load, and loadSnapshotsStrict): throw when the
    * list is answered from the cache, as it is offline, with no error.
    */
   private async listMemberProjects(fromServer = false): Promise<QueryDocumentSnapshot<FirestoreProjectMeta>[]> {
@@ -903,78 +1255,119 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     }) as QueryDocumentSnapshot<FirestoreProjectMeta>[];
   }
 
-  private async executeSave(): Promise<void> {
-    // v0.38.3: held while a Leave is in flight; releaseSaves sends it after.
-    if (this.leaving.size > 0) return;
+  private mayStart(moment: SaveMoment): boolean {
+    if (this.leaving.size > 0) return false;
+    if (moment === 'close') return this.sentAtClose === null || this.sentAtClose !== this.pendingData;
+    return this.inFlight.size === 0 && (moment === 'move' || !this.holding());
+  }
+
+  /**
+   * Sends the queue, one save at a time (v0.40.0). Until then a newer save
+   * could start beside an older one, and the account could end with the older
+   * one's values while the screen showed the newer: a save that failed went
+   * back in the queue behind the one sent after it, and Firestore runs a slow
+   * transaction again once the newer one has landed. Now newer data waits in
+   * the queue, and goes as soon as the save in flight is answered; a failed
+   * save's data goes back only when nothing newer is queued. So the queue is
+   * never older than a save in flight.
+   *
+   * A page close is the exception: there is no later, so the queue goes at
+   * once, beside a save in flight. Which of the two lands last is then not
+   * known, so if the page lives on (a close refused, a page restored) its data
+   * stays queued too, and goes again once both are answered.
+   */
+  private async executeSave(moment: SaveMoment = 'queue'): Promise<void> {
+    const queued = this.pendingData;
+    if (!queued || this.disposed || !this.mayStart(moment)) return;
     // v0.38.3: a project evicted here (a Leave, a revoke) is never written:
     // not created again from data the screen still holds, and not deleted,
     // since the baseline no longer holds it.
-    const data = this.pendingData && withoutProjects(this.pendingData, this.gone);
-    const baseline = this.lastSavedState;
-    if (!data || this.disposed) return;
-    this.pendingData = null;
+    const data = this.withoutGone(this.withAdded(queued));
+    // With what the saves in flight have already created: at a close, writing one whole again would drop whoever has
+    // been added to it since.
+    const baseline = this.lastSavedState && Array.from(this.inFlight)
+      .reduce((state, other) => withCreatedProjects(state, other.created), this.lastSavedState);
+    const beside = this.inFlight.size > 0;
+    this.sentAtClose = beside ? queued : null;
+    if (!beside) this.pendingData = null;
     // No baseline, so nothing to compare the save with: the load it was queued
     // against has been set aside. The save is dropped rather than kept for the
     // next flush, which would write it against whatever baseline exists by then.
-    if (!baseline) return;
+    if (!baseline) return this.notifySettle();
 
     // v0.27.0 (Pass 6, I1a / save-side): abort without re-queuing if the
     // authenticated user has changed since this save was queued. Without
     // this, a stale save would fire under the new user's auth token, hit
-    // Firestore's membership check, fail with permission-denied, re-queue
-    // (in the catch block below), and loop forever — same failure shape
-    // as I2 (eviction infinite loop).
-    if (auth?.currentUser?.uid !== this.uid) return;
+    // Firestore's membership check, fail with permission-denied, re-queue,
+    // and loop forever — same failure shape as I2 (eviction infinite loop).
+    if (auth?.currentUser?.uid !== this.uid) return this.notifySettle();
 
     // Registered in the turn that captured the data, so the guards that read
     // in-flight saves never miss one.
     let settle!: () => void;
+    const settled = new Promise<void>((resolve) => { settle = resolve; });
     const save: InFlightSave = {
-      data,
-      pruned: new Set(),
-      created: [],
-      load: this.loads,
-      settled: new Promise<void>((resolve) => { settle = resolve; }),
+      data, pruned: new Set(), created: [], createdBeside: [], load: this.loads, beside, requeued: false, settled, settle,
     };
     this.inFlight.add(save);
     try {
       const skipped: ViewerSkip[] = [];
       const saved = await executeFirestoreSave(
-        this.db, this.uid, data, baseline, skipped, (created) => { save.created = created; },
+        this.db, this.uid, data, baseline, skipped, (created) => {
+          save.created = created;
+          if (beside) this.inFlight.forEach((other) => { if (other !== save) other.createdBeside.push(...created); });
+        },
       );
-      // D: what the cloud holds after this save, less what was pruned meanwhile.
-      // v0.39.3: unless a load was adopted while it was in flight. The load is
-      // the baseline then, and stays so (see `loads`).
-      if (save.load === this.loads) {
-        this.lastSavedState = withoutProjects(saved, save.pruned);
-        this.lastLoad = null; // the baseline is now this save's
-      }
-      this.retryAttempts = 0;
-      this.startDeferred();
-      // Clears any prior surfaced error after a successful recovery save,
-      // unless the save skipped a viewer's own change (R53).
-      this.report(this.viewerChangeSkipped(skipped, data, baseline) ? VIEWER_CHANGE_NOT_SAVED_MESSAGE : null);
+      this.saveLanded(save, saved, this.viewerChangeSkipped(skipped, data, baseline));
     } catch (error) {
-      const message = sanitizeFirebaseError(error);
-      console.error('Failed to save cloud data:', message);
-      // If disposed, do not re-queue — the caller has moved on (e.g., sign-out
-      // or cloud→local switch) and this data is intentionally dropped.
-      // v0.27.0 (Pass 6, I1a): also do not re-queue if uid changed mid-save.
-      if (
-        !this.disposed
-        && !this.pendingData
-        && auth?.currentUser?.uid === this.uid
-      ) {
-        // D: without the projects pruned while it was in flight.
-        this.pendingData = withoutProjects(data, save.pruned);
-      }
-      this.adoptCreated(save);
-      if (this.pendingData && isRetryableSaveError(error)) this.scheduleRetry();
-      this.report(message);
+      this.saveFailed(save, error);
     } finally {
       this.inFlight.delete(save);
-      settle();
+      // What was queued meanwhile goes now. Queued again by its own failure,
+      // it waits for its retry, or for the person's next change.
+      if (!save.requeued && !this.debounceTimer) void this.executeSave();
+      save.settle();
+      this.notifySettle();
     }
+  }
+
+  private saveLanded(save: InFlightSave, saved: AppData, viewerSkipped: boolean): void {
+    // D: what the cloud holds after this save, less what was pruned meanwhile.
+    // v0.39.3: unless a load was adopted while it was in flight. The load is
+    // the baseline then, and stays so (see `loads`). One sent beside another
+    // proves nothing about which of the two landed last, so it does not move
+    // the baseline: the queue still holds its data, and goes again.
+    if (save.beside) this.adoptCreated(save);
+    else if (save.load === this.loads) {
+      const held = withCreatedProjects(saved, save.createdBeside);
+      this.lastSavedState = this.withAdded(withoutProjects(held, save.pruned));
+      this.lastLoad = null; // the baseline is now this save's
+    }
+    this.retryAttempts = 0;
+    this.resent = false;
+    this.landedListeners.forEach(cb => cb());
+    this.startDeferred();
+    // Clears any prior surfaced error after a successful recovery save,
+    // unless the save skipped a viewer's own change (R53).
+    this.report(viewerSkipped ? VIEWER_CHANGE_NOT_SAVED_MESSAGE : null);
+  }
+
+  private saveFailed(save: InFlightSave, error: unknown): void {
+    const message = sanitizeFirebaseError(error);
+    console.error('Failed to save cloud data:', message);
+    // If disposed, do not re-queue: the session has ended and this data has
+    // been held or given up. v0.27.0 (Pass 6, I1a): nor if uid changed mid-save.
+    if (!this.disposed && !save.beside && !this.pendingData && auth?.currentUser?.uid === this.uid) {
+      // D: without the projects pruned while it was in flight.
+      this.pendingData = withoutProjects(save.data, save.pruned);
+      save.requeued = true;
+    }
+    this.adoptCreated(save);
+    if (save.requeued && isRetryableSaveError(error)) this.scheduleRetry();
+    // Refused, perhaps for a project evicted while it was in flight: without
+    // it, the rest goes.
+    else if (save.requeued && save.pruned.size > 0) this.releaseSaves();
+    this.report(message);
   }
 
   /**

@@ -9,7 +9,7 @@
 //   Pass 7 — J1/J2 reload loading-state reset (added in later pass)
 //
 // Cloud mode requires the full provider stack with isFirebaseAvailable: true,
-// a signed-in user, ganttapp-storage-mode: 'cloud', and INVITATIONS_ENABLED: true
+// a signed-in user whose session the page restores, and INVITATIONS_ENABLED: true
 // (Pass 7 needs the spert:models-changed reload path which is gated on this).
 //
 // Mocking strategy:
@@ -50,6 +50,14 @@ const {
       listMembers: vi.fn().mockResolvedValue([]),
       listPendingInvites: vi.fn().mockResolvedValue([]),
       flushPendingWrites: vi.fn().mockResolvedValue(undefined),
+      // The service's side of a reload (v0.40.0): nothing queued, nothing gone.
+      whenSettled: async () => true,
+      isSettled: () => true,
+      stageHeld: () => {},
+      noteApplied: () => {},
+      withoutGone: (data: unknown) => data,
+      onSaveLanded: () => () => {},
+      onServerReachable: () => () => {},
     },
   };
 });
@@ -59,6 +67,7 @@ vi.mock('../../lib/firebase', () => ({
   auth: { currentUser: { uid: 'user-cloud-1' } },
   db: {},
   isFirebaseAvailable: true,
+  replaceFirestore: async () => {},
   getSendInvitationEmail: () => null,
   getClaimPendingInvitations: () => null,
   getRevokeInvite: () => null,
@@ -116,16 +125,14 @@ vi.mock('../../shared/storage/local-gantt-storage-service', async () => {
   const actual = await vi.importActual<
     typeof import('../../shared/storage/local-gantt-storage-service')
   >('../../shared/storage/local-gantt-storage-service');
-  return {
-    ...actual,
-    clearLocalProjectData: vi.fn(),
-  };
+  return actual;
 });
 
 // ── Imports (after all vi.mock calls) ────────────────────────────────────────
 import { AppDataProvider, useAppData } from '../AppDataContext';
 import { StorageProvider } from '../StorageContext';
 import { AuthProvider } from '../AuthContext';
+import { newPage, signedInBefore } from '../../test/account/newPage';
 
 // ── Shared fixtures ──────────────────────────────────────────────────────────
 const mockUser = {
@@ -162,10 +169,9 @@ beforeEach(() => {
   mockCloudService.loadSnapshots.mockResolvedValue([]);
   mockCloudService.subscribeToProject.mockReturnValue(vi.fn());
 
-  // Prevent handleTosResolution Branch B from auto-triggering cleanup.
-  localStorage.setItem('spert_tos_accepted_version', '04-05-2026');
-  // Cloud mode: triggers the restoration effect in StorageContext.
-  localStorage.setItem('ganttapp-storage-mode', 'cloud');
+  // A browser someone is signed in on: the page restores the session.
+  signedInBefore();
+  newPage();
 
   mockOnAuthStateChanged.mockImplementation(
     (_auth: unknown, callback: (user: typeof mockUser) => void) => {
@@ -354,34 +360,33 @@ describe('project eviction on ganttapp:project-revoked (I2)', () => {
 });
 
 // ── Pass 7 tests: J1/J2 reload ───────────────────────────────────────────────
-describe('loading resets to true on reload cycle (J1/J2)', () => {
-  it('flips loading true→false during a reload triggered by spert:models-changed', async () => {
-    // Phase 1: initial load resolves immediately.
-    mockCloudServiceLoadAppData.mockResolvedValue(null);
+describe('a reload of the account is shown as one (J1/J2)', () => {
+  const account = { projects: [{ id: 'p1', name: 'P1' }], releases: [] };
+  const claim = () => act(async () => { window.dispatchEvent(new CustomEvent('spert:models-changed')); });
+
+  it('is in place (v0.40.0): `reloading` is set while it reads, and `loading`, which unmounts the page, is not', async () => {
+    mockCloudServiceLoadAppData.mockResolvedValue(account);
     const { result } = renderHook(() => useAppData(), { wrapper });
     await waitFor(() => expect(result.current.loading).toBe(false));
 
-    // Phase 2: queue a deferred promise for the NEXT loadAppData call.
-    // The spert:models-changed handler bumps reloadCounter, which re-runs
-    // the load effect; the J1/J2 fix sets loading: true at the top.
     let resolveReload!: () => void;
-    mockCloudServiceLoadAppData.mockReturnValueOnce(
-      new Promise<null>((res) => {
-        resolveReload = () => res(null);
-      }),
-    );
+    mockCloudServiceLoadAppData.mockReturnValueOnce(new Promise((res) => { resolveReload = () => res({ ...account }); }));
+    await claim();
+    await waitFor(() => expect(result.current.reloading).toBe(true));
+    expect(result.current.loading).toBe(false);
+    await act(async () => { resolveReload(); });
+    await waitFor(() => expect(result.current.reloading).toBe(false));
+  });
 
-    await act(async () => {
-      window.dispatchEvent(new CustomEvent('spert:models-changed'));
-    });
-
-    // J1/J2 fix: loading must be true during the async gap.
-    await waitFor(() => expect(result.current.loading).toBe(true));
-
-    // Phase 3: resolve the deferred load.
-    await act(async () => {
-      resolveReload();
-    });
-    await waitFor(() => expect(result.current.loading).toBe(false));
+  it('before anything has loaded keeps the page as it was: the account is still unreachable until a read succeeds', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    mockCloudServiceLoadAppData.mockResolvedValue(null);
+    const { result } = renderHook(() => useAppData(), { wrapper });
+    await waitFor(() => expect(result.current.unreachable).toBe(true));
+    mockCloudServiceLoadAppData.mockResolvedValue(account);
+    await claim();
+    await waitFor(() => expect(result.current.unreachable).toBe(false));
+    expect(result.current.reloading).toBe(false);
+    expect(result.current.data.projects.map((p) => p.id)).toEqual(['p1']);
   });
 });

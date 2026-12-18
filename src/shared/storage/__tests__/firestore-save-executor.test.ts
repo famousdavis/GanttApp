@@ -11,7 +11,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // finds; a transaction's reads go through the same getDoc mock. An update is
 // logged with the fields the executor passed, not the document they make.
 const fs = vi.hoisted(() => {
-  const log: { batch: number; op: 'set' | 'update' | 'delete' | 'commit'; path?: string; data?: Record<string, unknown> }[] = [];
+  const log: { batch: number; op: 'set' | 'update' | 'delete' | 'commit'; path?: string; data?: Record<string, unknown>; mergeFields?: string[] }[] = [];
   const stored = new Map<string, Record<string, unknown>>();
   let batches = 0;
   return {
@@ -39,7 +39,9 @@ vi.mock('firebase/firestore', () => ({
     const batch = fs.nextBatch();
     const result = await fn({
       get: (ref: { path: string }) => fs.getDoc(ref),
-      set: (ref: { path: string }, data: Record<string, unknown>) => { fs.log.push({ batch, op: 'set', path: ref.path, data }); },
+      set: (ref: { path: string }, data: Record<string, unknown>, options?: { mergeFields?: string[] }) => {
+        fs.log.push({ batch, op: 'set', path: ref.path, data, ...(options?.mergeFields && { mergeFields: options.mergeFields }) });
+      },
       update: (ref: { path: string }, data: Record<string, unknown>) => { fs.log.push({ batch, op: 'update', path: ref.path, data }); },
       delete: (ref: { path: string }) => { fs.log.push({ batch, op: 'delete', path: ref.path }); },
     });
@@ -48,7 +50,7 @@ vi.mock('firebase/firestore', () => ({
   },
 }));
 
-import { executeFirestoreSave, releaseChanged, settingsChanged } from '../firestore-save-executor';
+import { executeFirestoreSave, releaseChanged, settingsWrite } from '../firestore-save-executor';
 import type { ViewerSkip } from '../firestore-save-executor';
 import type { Release, Project } from '../../types/models';
 import type { AppData } from '../../types/app';
@@ -133,7 +135,10 @@ describe('firestore-save-executor', () => {
     });
   });
 
-  describe('settingsChanged', () => {
+  // v0.40.0: what settingsChanged asked, by what settingsWrite writes.
+  const settingsChanged = (prev: AppData, curr: AppData) => settingsWrite(prev, curr) !== null;
+
+  describe('whether a save writes the settings', () => {
     const base: AppData = {
       projects: [], releases: [],
       chartColors: { solidBar: '#000', hatchedBar: '#111', todayLine: '#222', finishDateLine: '#333', mostLikelyLine: '#444', completedBar: '#555', inProgressBar: '#f59e0b' },
@@ -145,8 +150,12 @@ describe('firestore-save-executor', () => {
       showPreparedBy: true,
     };
 
-    it('returns true when prev is null (first save)', () => {
-      expect(settingsChanged(null, base)).toBe(true);
+    it('writes only what the person changed, each field by itself, when the account has none (a first save)', () => {
+      const empty: AppData = { projects: [], releases: [] };
+      expect(settingsWrite(empty, { ...empty, showTodayLine: true, preparedBy: '' })).toBeNull(); // the page's defaults
+      expect(settingsWrite(empty, { ...empty, showTodayLine: true, preparedBy: 'Ann' })).toEqual({
+        data: { preparedBy: 'Ann', schemaVersion: 1 }, fields: ['preparedBy', 'schemaVersion'],
+      });
     });
 
     it('returns false when settings are identical', () => {
@@ -170,8 +179,8 @@ describe('firestore-save-executor', () => {
       expect(settingsChanged(base, { ...base, preparedBy: 'Bob' })).toBe(true);
     });
 
-    // v0.28.0 regression guard. Without the todayDateOverride comparison in
-    // settingsChanged, setting a status date is a no-op for cloud users: it
+    // v0.28.0 regression guard. Without the todayDateOverride comparison,
+    // setting a status date is a no-op for cloud users: it
     // saves locally, never writes to Firestore, and is gone on reload. Same
     // silent-write-skip class as v12.5 reorder / v15.0 workDays / v16.1
     // legendLabels. Do NOT delete these three tests.
@@ -207,7 +216,7 @@ describe('firestore-save-executor', () => {
 
     it('detects globalWorkDays change', () => {
       expect(settingsChanged(base, {
-        ...base, globalWorkDays: [1, 2, 3, 4, 5],
+        ...base, globalWorkDays: [1, 2, 3, 4, 5, 6],
       })).toBe(true);
     });
 
@@ -223,7 +232,7 @@ describe('firestore-save-executor', () => {
   // the executor passed every test. A missing comparison throws nothing: the
   // edit saves locally, never reaches Firestore, and is gone on the next load
   // (v12.5 reorder, v15.0 workDays and v16.1 legendLabels were all this bug).
-  describe('settingsChanged — tile colours and archived projects', () => {
+  describe('whether a save writes the settings — tile colours and archived projects', () => {
     const base: AppData = { projects: [], releases: [] };
     const coloured: AppData = { ...base, projectPrefs: { p1: { color: 'blue' } } };
 
@@ -520,12 +529,13 @@ describe('executeFirestoreSave — tile colours and archived projects', () => {
     expect(fs.log.filter((e) => e.op === 'set')).toHaveLength(1);
   });
 
-  it('replaces a full map with none when the last entry goes, so it does not come back on reload', async () => {
+  it('removes the last entry by itself, so it does not come back on reload and another tab\'s entries stay', async () => {
     const curr: AppData = { projects: [project], releases: [] };
     await executeFirestoreSave(db, 'me', curr, { ...curr, projectPrefs: { p1: { archived: true } } });
 
     expect(settingsWrites()).toHaveLength(1);
-    expect(settingsWrites()[0].data).not.toHaveProperty('projectPrefs');
+    expect(settingsWrites()[0].data).toMatchObject({ projectPrefs: { p1: { deleteField: true } } });
+    expect(settingsWrites()[0].mergeFields).toEqual(['projectPrefs.p1', 'schemaVersion']);
   });
 
   it('writes no settings when the map did not change', async () => {

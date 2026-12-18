@@ -27,17 +27,12 @@
  * from next/navigation: that's App Router only and would force a <Suspense>
  * boundary at every consumer (LESSONS-LEARNED §14 does not apply here).
  *
- * Required by the consumer (InvitationBanner): pass live values from
- * useAppData() so Effect 2's cloud-flip decision is gated on a trustworthy
- * local-project count (LESSONS-LEARNED §28).
  */
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { useStorage } from '../../context/StorageContext';
 import { INVITATIONS_ENABLED } from '../../lib/feature-flags';
 import {
-  isFirebaseAvailable,
   type ClaimedInvitation,
   type InviteClaimSettledDetail,
 } from '../../lib/firebase';
@@ -62,13 +57,6 @@ export type InvitationLanding =
 
 const SESSION_KEY = 'ganttapp_pending_invite_token';
 const GRACE_TIMEOUT_MS = 30_000;
-
-export interface UseInvitationLandingOptions {
-  /** From useAppData().data.projects.length — required for the F1 gate. */
-  localProjectCount: number;
-  /** From useAppData().loading — Effect 2 waits for false before deciding. */
-  appDataLoading: boolean;
-}
 
 export interface UseInvitationLandingReturn {
   bannerState: InvitationBannerState;
@@ -120,9 +108,7 @@ function initialLanding(): InvitationLanding {
   return { kind: 'idle' };
 }
 
-export function useInvitationLanding(opts: UseInvitationLandingOptions): UseInvitationLandingReturn {
-  const { localProjectCount, appDataLoading } = opts;
-  const { switchMode } = useStorage();
+export function useInvitationLanding(): UseInvitationLandingReturn {
   const { user } = useAuth();
   // Lazy initializer derives the initial banner state from URL + sessionStorage
   // synchronously on first render. Writing to sessionStorage and stripping the
@@ -133,7 +119,6 @@ export function useInvitationLanding(opts: UseInvitationLandingOptions): UseInvi
   // client render, never a hydration: there is no server HTML to differ from.)
   const [landing, setLanding] = useState<InvitationLanding>(initialLanding);
   const initialized = useRef(false);
-  const cloudFlipAttempted = useRef(false);
 
   // The sign-in edges, applied during render (React's "storing information from previous renders" pattern), so no
   // effect sets state: the condition is false again once the new state is in, and this settles in one extra render.
@@ -163,37 +148,6 @@ export function useInvitationLanding(opts: UseInvitationLandingOptions): UseInvi
     url.searchParams.delete('invite');
     window.history.replaceState(null, '', url.toString());
   }, []);
-
-  // Effect 2 — cloud auto-flip with local-project gate. Unconditional flip
-  // would wipe local projects (LESSONS-LEARNED §28). Wait for AppData to
-  // settle before reading the count, then only flip when the user has zero
-  // local projects. Otherwise, preserve their mode and let the standard
-  // upload-prompt flow handle migration on sign-in.
-  // ⚠️ Known, not fixed here (WI-3 plan §8): an invitee lands signed out, so
-  // this runs before sign-in, switchMode refuses ("You must sign in before
-  // switching to cloud storage", logged as a console error), and the ref
-  // blocks a retry. They stay in local mode; the claimed banner says where to
-  // look (R13, R16). The `.catch` below is unreachable today, because
-  // switchMode catches its own errors and resolves. If switchMode ever
-  // rethrows, it would delete the invite key on every signed-out landing.
-  useEffect(() => {
-    if (!INVITATIONS_ENABLED) return;
-    if (landing.kind !== 'pre_auth') return;
-    if (cloudFlipAttempted.current) return;
-    if (appDataLoading) return;
-    if (!isFirebaseAvailable) return;
-    if (localProjectCount > 0) return;
-    cloudFlipAttempted.current = true;
-    void switchMode('cloud').catch((err) => {
-      console.warn('[useInvitationLanding] cloud auto-flip failed:', err);
-      // Drop the banner back to idle so the user is not stuck in pre_auth
-      // when the flip fails (e.g., transient Firestore error). Symmetric
-      // with dismiss(): consume SESSION_KEY before transitioning so a
-      // reload mid-state cannot rehydrate pre_auth.
-      sessionStorage.removeItem(SESSION_KEY);
-      setLanding({ kind: 'idle' });
-    });
-  }, [landing.kind, appDataLoading, localProjectCount, switchMode]);
 
   // Effect 3 — rows claimed (`spert:models-changed`), with the SESSION_KEY
   // entry-gate. Without the gate, any normal sign-in that returns claimed

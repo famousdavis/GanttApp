@@ -86,8 +86,21 @@ function applyMerge(base: Data | undefined, fields: Data, isDeleteField: (v: unk
   return next;
 }
 
+/** A set() with { mergeFields }: each named path alone is replaced by the data's value there, or deleted. */
+export function applyMergeFields(
+  base: Data | undefined, data: Data, fields: string[], isDeleteField: (v: unknown) => boolean,
+): Data {
+  const next = structuredClone(base ?? {});
+  fields.forEach((path) => {
+    const value = path.split('.').reduce<unknown>((node, key) => (node as Data | undefined)?.[key], data);
+    if (value === undefined) throw new Error(`Field '${path}' is specified in your field mask but missing from your input data.`);
+    setPath(next, path, value, isDeleteField);
+  });
+  return next;
+}
+
 type Pending =
-  | { kind: 'set'; path: string; data: Data; merge: boolean }
+  | { kind: 'set'; path: string; data: Data; merge: boolean; mergeFields?: string[] }
   | { kind: 'update'; path: string; data: Data }
   | { kind: 'delete'; path: string };
 
@@ -105,8 +118,8 @@ export function fakeRunTransaction(host: FakeTransactionHost) {
           reads.set(ref.path, JSON.stringify(data ?? null));
           return { exists: () => data !== undefined, data: () => (data === undefined ? undefined : structuredClone(data)), id: ref.path.split('/').pop() };
         },
-        set: (ref: { path: string }, data: Data, options?: { merge?: boolean }) => {
-          writes.push({ kind: 'set', path: ref.path, data: structuredClone(data), merge: !!options?.merge });
+        set: (ref: { path: string }, data: Data, options?: { merge?: boolean; mergeFields?: string[] }) => {
+          writes.push({ kind: 'set', path: ref.path, data: structuredClone(data), merge: !!options?.merge, mergeFields: options?.mergeFields });
           return tx;
         },
         update: (ref: { path: string }, data: Data) => {
@@ -132,6 +145,9 @@ export function fakeRunTransaction(host: FakeTransactionHost) {
             const base = host.current(w.path);
             if (!base) throw coded('not-found', `No document to update: ${w.path}`);
             return { op: 'set', path: w.path, data: applyUpdate(base, w.data, host.isDeleteField), update: true, fields: w.data };
+          }
+          if (w.mergeFields) {
+            return { op: 'set', path: w.path, data: applyMergeFields(host.current(w.path), w.data, w.mergeFields, host.isDeleteField) };
           }
           const data = w.merge ? applyMerge(host.current(w.path), w.data, host.isDeleteField) : w.data;
           return { op: 'set', path: w.path, data };

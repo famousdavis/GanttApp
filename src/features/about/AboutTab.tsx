@@ -2,6 +2,9 @@
 // Licensed under the GNU General Public License v3.0.
 // See LICENSE file in the project root for full license text.
 
+import { Segments } from '../account/components/Segments';
+import { ABOUT_HELD_TEXT, GA_WORDS } from '../account/lib/words';
+import { aboutUntilSignInText, aboutWhenSignedInText } from '../../lib/spert-account';
 import type { MouseEvent } from 'react';
 import { APP_VERSION } from '../../lib/version';
 import { copyrightYear } from '../../shared/utils/copyrightYear';
@@ -63,7 +66,7 @@ export function AboutTab({ onOpenChangelog }: AboutTabProps) {
   };
 
   return (
-    <div className="sf-about" data-sf="about">
+    <div className="sf-about" data-sf="about" data-sf-account="1">
       <section>
         <h2>What is GanttApp{TM}?</h2>
         <p>
@@ -116,17 +119,11 @@ export function AboutTab({ onOpenChangelog }: AboutTabProps) {
 
       <section>
         <h2>Your data and storage</h2>
+        <p><Segments value={aboutUntilSignInText(GA_WORDS, false)} /></p>
+        <p><Segments value={aboutWhenSignedInText(GA_WORDS)} /></p>
+        <p>{ABOUT_HELD_TEXT}</p>
         <p>
-          Unless you sign in and choose cloud storage, GanttApp{TM} keeps your projects in this browser, on this device,
-          and sends them to no server. Clearing this site&apos;s data deletes them, so export a backup from time to time.
-        </p>
-        <p>
-          If you sign in, with Google or with a Microsoft work or school account, and choose cloud storage, your projects
-          are saved to your account in Google Firebase, over encrypted (HTTPS) connections. You can then open them on any
-          device and share them with other people.
-        </p>
-        <p>
-          Your theme stays in this browser whichever storage you use. Chart colors, toggles and default legend labels are
+          Your theme stays in this browser, signed in or not. Chart colors, toggles and default legend labels are
           personal: each person sees their own, even on a shared project. A legend label you edit on a project&apos;s
           chart is saved with that project, so everyone who shares it sees it.
         </p>

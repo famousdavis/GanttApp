@@ -51,6 +51,14 @@ const mockStorageHandle: { storage: any; mode: 'cloud' | 'local' } = {
     cancelPendingSaves: vi.fn(),
     flushPendingWrites: vi.fn().mockResolvedValue(undefined),
     dispose: vi.fn(),
+    // A reload (v0.40.0), for a service with nothing queued and nothing gone.
+    whenSettled: async () => true,
+    isSettled: () => true,
+    stageHeld: () => {},
+    noteApplied: () => {},
+    withoutGone: (data: unknown) => data,
+    onSaveLanded: () => () => {},
+    onServerReachable: () => () => {},
   },
   mode: 'cloud' as 'cloud' | 'local',
 };
@@ -60,7 +68,6 @@ vi.mock('../StorageContext', () => ({
   StorageProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 
-// AppDataResetRegistry uses module-level singleton; simplest is to keep it real.
 import { AppDataProvider, useAppData } from '../AppDataContext';
 
 function wrapper({ children }: { children: ReactNode }) {

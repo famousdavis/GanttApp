@@ -75,6 +75,11 @@ export function useBufferedField({
     }
   }
 
+  // v0.40.0: a field commits only a draft that differs from the last value it took or committed. A reload is applied under the open
+  // page and does not touch a focused field's draft, so a field focused but not typed in still holds the value from
+  // before the reload; committing that on blur put it back over the newer one, on screen and in the account.
+  const takenRef = useRef<string | null>(null);
+
   // Refs for the unmount cleanup. Assigned in a render-effect because
   // react-hooks/refs forbids ref assignment during render.
   const draftRef = useRef(draft);
@@ -91,12 +96,18 @@ export function useBufferedField({
     isFocusedRef.current = isFocused;
   });
 
+  // Not being edited, the field shows the store's value: that is the one it took. (Enter commits and keeps the DOM
+  // focus, so this also covers a value committed and then changed back.)
+  useEffect(() => {
+    if (!isFocusedRef.current && takenRef.current !== null) takenRef.current = storeValue;
+  }, [storeValue]);
+
   // Commit on unmount if focused AND draft differs from store value.
   // Empty deps are intentional — the cleanup reads via refs (kept current
   // by the render-effect above) so it never needs to re-register on render.
   useEffect(() => {
     return () => {
-      if (isFocusedRef.current && draftRef.current !== storeValueRef.current) {
+      if (isFocusedRef.current && draftRef.current !== storeValueRef.current && draftRef.current !== takenRef.current) {
         const fn = sanitizeRef.current;
         onCommitRef.current(fn ? fn(draftRef.current) : draftRef.current);
       }
@@ -105,10 +116,15 @@ export function useBufferedField({
 
   const commit = useCallback(
     (value: string) => {
+      if (value === takenRef.current) {
+        setDraft(storeValue);
+        return;
+      }
+      takenRef.current = value;
       const committed = sanitize ? sanitize(value) : value;
       onCommit(committed);
     },
-    [onCommit, sanitize],
+    [onCommit, sanitize, storeValue],
   );
 
   const handleChange = useCallback(
@@ -117,8 +133,9 @@ export function useBufferedField({
   );
 
   const handleFocus = useCallback(() => {
+    takenRef.current = draft;
     setIsFocused(true);
-  }, []);
+  }, [draft]);
 
   const handleBlur = useCallback(() => {
     setIsFocused(false);
@@ -131,6 +148,7 @@ export function useBufferedField({
         setIsFocused(false);
         commit(draft);
       } else if (e.key === 'Escape') {
+        takenRef.current = storeValue;
         // Revert draft and clear focus so the unmount cleanup does not
         // fire for this abandoned draft.
         setDraft(storeValue);

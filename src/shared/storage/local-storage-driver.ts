@@ -6,6 +6,9 @@
 
 import type { StorageDriver, StorageMode } from '../types/storage';
 
+/** Shown at the top of the page when this browser refuses a save. */
+export const QUOTA_MESSAGE = 'Storage quota exceeded. Please export your data and clear some space.';
+
 export class LocalStorageDriver implements StorageDriver {
   readonly mode: StorageMode = 'local';
 
@@ -24,7 +27,7 @@ export class LocalStorageDriver implements StorageDriver {
       localStorage.setItem(key, JSON.stringify(data));
     } catch (e) {
       if (e instanceof DOMException && e.name === 'QuotaExceededError') {
-        throw new Error('Storage quota exceeded. Please export your data and clear some space.');
+        throw new Error(QUOTA_MESSAGE);
       }
       throw e;
     }

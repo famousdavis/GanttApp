@@ -13,9 +13,10 @@ import { deleteField, doc, runTransaction, writeBatch } from 'firebase/firestore
 import {
   projectToFirestoreMeta,
   releaseToFirestore,
-  appDataToUserSettings,
   appendChangeLogEntry,
 } from '../utils/firestore-converters';
+import { shownUserSettings } from '../utils/page-settings';
+import { sameValue } from '../utils/canonical';
 
 /** Compare two releases to detect structural changes. */
 export function releaseChanged(prev: Release | undefined, curr: Release): boolean {
@@ -31,30 +32,46 @@ export function releaseChanged(prev: Release | undefined, curr: Release): boolea
   );
 }
 
-/** Compare user settings fields between two AppData snapshots. */
-export function settingsChanged(prev: AppData | null, curr: AppData): boolean {
-  if (!prev) return true;
-  return (
-    JSON.stringify(prev.chartColors) !== JSON.stringify(curr.chartColors) ||
-    prev.activePreset !== curr.activePreset ||
-    JSON.stringify(prev.legendLabels) !== JSON.stringify(curr.legendLabels) ||
-    prev.showTodayLine !== curr.showTodayLine ||
-    // v0.28.0 — without this, changing the status date alone never reaches
-    // Firestore (same silent-write-skip class as v12.5 reorder, v15.0 workDays,
-    // v16.0 status, v16.1 legendLabels). Regression-tested.
-    prev.todayDateOverride !== curr.todayDateOverride ||
-    prev.showFinishDateLine !== curr.showFinishDateLine ||
-    prev.showMostLikelyLine !== curr.showMostLikelyLine ||
-    prev.showMonths !== curr.showMonths ||
-    JSON.stringify(prev.chartDisplaySettings) !== JSON.stringify(curr.chartDisplaySettings) ||
-    prev.preparedBy !== curr.preparedBy ||
-    prev.showPreparedBy !== curr.showPreparedBy ||
-    JSON.stringify(prev.exportAttribution) !== JSON.stringify(curr.exportAttribution) ||
-    JSON.stringify(prev.globalWorkDays) !== JSON.stringify(curr.globalWorkDays) ||
-    // Without this a tile colour or an archive alone never reaches Firestore:
-    // nothing else in `data` changed, so nothing would be written.
-    JSON.stringify(prev.projectPrefs) !== JSON.stringify(curr.projectPrefs)
-  );
+/** One write to the settings document: exactly the fields named in `fields`, each replaced whole. */
+export interface SettingsWrite {
+  data: Record<string, unknown>;
+  fields: string[];
+}
+
+/**
+ * The settings write a save makes, or null when nothing changed (v0.40.0; until then every save with any change
+ * replaced the whole document). Each changed field is written at its own path, so its stored value is replaced, a
+ * cleared one is deleted, and one this page did not change is left as another tab may have stored it: compared with
+ * its keys sorted, because the page rebuilds a map in an order of its own. `projectPrefs`
+ * is written per project: a move in any tab adds entries to it, and writing or deleting the map would remove them.
+ *
+ * `prev` is compared as the page shows it (shownUserSettings): where the account holds no value, with the page's
+ * initial one. So a page's defaults are never written over another tab's values.
+ */
+export function settingsWrite(prev: AppData, curr: AppData): SettingsWrite | null {
+  const before = shownUserSettings(prev) as unknown as Record<string, unknown>;
+  const after = shownUserSettings(curr) as unknown as Record<string, unknown>;
+  const data: Record<string, unknown> = {};
+  const fields: string[] = [];
+
+  Object.keys({ ...before, ...after }).forEach((key) => {
+    if (key === 'projectPrefs' || sameValue(before[key], after[key])) return;
+    data[key] = after[key] === undefined ? deleteField() : after[key];
+    fields.push(key);
+  });
+
+  const prefsBefore = prev.projectPrefs ?? {};
+  const prefsAfter = curr.projectPrefs ?? {};
+  const entries: Record<string, unknown> = {};
+  Object.keys({ ...prefsBefore, ...prefsAfter }).forEach((id) => {
+    if (sameValue(prefsBefore[id], prefsAfter[id])) return;
+    entries[id] = prefsAfter[id] === undefined ? deleteField() : prefsAfter[id];
+    fields.push(`projectPrefs.${id}`); // an id has no dot (sanitizeId)
+  });
+  if (Object.keys(entries).length > 0) data.projectPrefs = entries;
+
+  if (fields.length === 0) return null;
+  return { data: { ...data, schemaVersion: 1 }, fields: [...fields, 'schemaVersion'] };
 }
 
 /**
@@ -80,12 +97,13 @@ interface Phase2 {
   skipped: ViewerSkip[];
 }
 
-function contentChanged(prev: Project, curr: Project): boolean {
+/** Whether a project's own content differs: its name, finish date, work week or legend labels. */
+export function projectContentChanged(prev: Project, curr: Project): boolean {
   return (
     prev.name !== curr.name ||
     prev.finishDate !== curr.finishDate ||
-    JSON.stringify(prev.workDays) !== JSON.stringify(curr.workDays) ||
-    JSON.stringify(prev.legendLabels) !== JSON.stringify(curr.legendLabels)
+    !sameValue(prev.workDays, curr.workDays) ||
+    !sameValue(prev.legendLabels, curr.legendLabels)
   );
 }
 
@@ -159,7 +177,7 @@ interface ExistingPlan {
 /** Null when nothing about the project changed. */
 function planExisting(ctx: Phase2, project: Project, index: number): ExistingPlan | null {
   const prevIndex = ctx.prev.projects.findIndex(p => p.id === project.id);
-  const changed = contentChanged(ctx.prev.projects[prevIndex], project);
+  const changed = projectContentChanged(ctx.prev.projects[prevIndex], project);
   const metaChanged = changed || prevIndex !== index;
   const releases = releaseWrites(ctx.prev, ctx.data, project.id);
   if (!metaChanged && releases.sets.length === 0 && releases.deletes.length === 0) return null;
@@ -200,6 +218,26 @@ function writeExistingProject(ctx: Phase2, plan: ExistingPlan, existingMeta: Fir
 }
 
 /**
+ * Of the projects this page deleted, those the account still holds. One it no
+ * longer holds was deleted elsewhere first, or this user was removed: the
+ * rules refuse to read it, and would refuse its delete and with it the whole
+ * save, every later one too. Its listener stopped when it left the page, so no
+ * refusal there would say so. No delete is sent for it, and it leaves the
+ * baseline with this save.
+ */
+async function stillHeld(tx: Transaction, db: Firestore, removed: Project[]): Promise<string[]> {
+  const held = await Promise.all(removed.map(async ({ id }) => {
+    try {
+      return (await tx.get(doc(db, `ganttapp_projects/${id}`))).exists() ? id : null;
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === 'permission-denied') return null;
+      throw error;
+    }
+  }));
+  return held.filter((id): id is string => id !== null);
+}
+
+/**
  * Phase 2, run as one transaction, so each project document it updates is
  * the one the server holds when the write lands: a change made meanwhile by
  * anyone (another device, the project's owner, the admin tool) makes
@@ -224,6 +262,8 @@ async function runPhase2(
     const snap = await tx.get(doc(db, `ganttapp_projects/${plan.project.id}`));
     return snap.exists() ? (snap.data() as FirestoreProjectMeta) : null;
   }));
+  const currProjectIdSet = new Set(data.projects.map(p => p.id));
+  const toDelete = await stillHeld(tx, db, prev.projects.filter(p => !currProjectIdSet.has(p.id)));
 
   data.projects.forEach((project, index) => {
     const plan = plans[index];
@@ -232,19 +272,17 @@ async function runPhase2(
     else if (plan) writeExistingProject(ctx, plan, metas[index]);
   });
 
-  const currProjectIdSet = new Set(data.projects.map(p => p.id));
-  prev.projects.forEach(({ id }) => {
+  toDelete.forEach((id) => {
     // Subcollections (releases, snapshots) are not deleted with the
     // document: they become orphaned but harmless. deleteProject (useProjects)
     // removes the snapshots itself, before the project leaves the data,
     // because the rules refuse a snapshot delete once this document is gone
     // (v0.39.1).
-    if (!currProjectIdSet.has(id)) tx.delete(doc(db, `ganttapp_projects/${id}`));
+    tx.delete(doc(db, `ganttapp_projects/${id}`));
   });
 
-  if (settingsChanged(prev, data)) {
-    tx.set(doc(db, `ganttapp_settings/${uid}`), appDataToUserSettings(data));
-  }
+  const settings = settingsWrite(prev, data);
+  if (settings) tx.set(doc(db, `ganttapp_settings/${uid}`), settings.data, { mergeFields: settings.fields });
   return ctx.skipped;
 }
 

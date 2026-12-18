@@ -3,42 +3,20 @@
 // See LICENSE file in the project root for full license text.
 
 /**
- * Targeted regression test for the v0.22.1 cloud auto-flip rejection branch
- * in useInvitationLanding (Effect 2).
+ * The invitation banner's state machine: the starting state, the invitation
+ * link, the sign-in edges, claim events and the claim's settlement (no rows,
+ * refused, no answer), rows for another app, the 30-second grace period (from
+ * `claiming`), and dismissal.
  *
- * Pre-v0.22.1, the rejection was silently swallowed via `.catch(() => {})`,
- * leaving the banner in `pre_auth` indefinitely with no console signal. The
- * hook now logs a warn, consumes `SESSION_KEY` (symmetric with `dismiss()`
- * and Effect 4's grace-timer path), and transitions the banner to `idle`.
- *
- * The describe blocks after it cover the rest of the state machine: the
- * starting state, the invitation link, the automatic switch to cloud storage
- * and what holds it back, claim events, the 30-second grace period, and
- * dismissal. Since v0.36.2 (WI-3) also: the sign-in edges, the claim's
- * settlement (no rows, refused, no answer), rows for another app, and the
- * 30 s timer running from `claiming` instead of from landing.
+ * Until v0.40.0 the hook also switched an empty browser to cloud storage, and
+ * the five tests of that are gone with it: signing in is what shows the account.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { renderHook, waitFor, act } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 
 vi.mock('../../../lib/feature-flags', () => ({
   INVITATIONS_ENABLED: true,
-}));
-
-// isFirebaseAvailable is read by Effect 2 — it must be true for the flip path.
-// It is read through a getter so one test can turn Firebase off; the
-// file-level beforeEach below turns it back on.
-const firebaseState = vi.hoisted(() => ({ available: true }));
-vi.mock('../../../lib/firebase', () => ({
-  get isFirebaseAvailable() {
-    return firebaseState.available;
-  },
-}));
-
-const mockSwitchMode = vi.fn();
-vi.mock('../../../context/StorageContext', () => ({
-  useStorage: () => ({ switchMode: mockSwitchMode }),
 }));
 
 // The signed-in user, read by the hook's sign-in edges (v0.36.2). Signed out
@@ -54,19 +32,7 @@ const SESSION_KEY = 'ganttapp_pending_invite_token';
 const CLAIM_EVENT = 'spert:models-changed';
 const SETTLED_EVENT = 'spert:invite-claim-settled';
 
-interface LandingProps {
-  localProjectCount: number;
-  appDataLoading: boolean;
-}
-
-// One local project keeps the automatic switch to cloud out of the tests that
-// are not about it; the switch-to-cloud tests pass their own values.
-const NO_SWITCH: LandingProps = { localProjectCount: 1, appDataLoading: false };
-const READY_TO_SWITCH: LandingProps = { localProjectCount: 0, appDataLoading: false };
-
-function renderLanding(initialProps: LandingProps = NO_SWITCH) {
-  return renderHook((props: LandingProps) => useInvitationLanding(props), { initialProps });
-}
+const renderLanding = () => renderHook(() => useInvitationLanding());
 
 // The payload AuthContext dispatches after claiming pending invitations.
 function claimDetail(...names: string[]) {
@@ -85,62 +51,13 @@ function dispatchClaim(detail: unknown) {
 beforeEach(() => {
   window.history.replaceState(null, '', '/');
   sessionStorage.clear();
-  firebaseState.available = true;
   authState.user = null;
-  mockSwitchMode.mockReset();
-  mockSwitchMode.mockResolvedValue(undefined);
 });
 
 afterEach(() => {
   vi.useRealTimers();
   window.history.replaceState(null, '', '/');
   sessionStorage.clear();
-});
-
-describe('useInvitationLanding — cloud auto-flip rejection (v0.22.1)', () => {
-  let warnSpy: ReturnType<typeof vi.spyOn>;
-
-  beforeEach(() => {
-    sessionStorage.clear();
-    mockSwitchMode.mockReset();
-    warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  });
-
-  afterEach(() => {
-    warnSpy.mockRestore();
-  });
-
-  it('drops banner to idle and consumes SESSION_KEY when switchMode rejects', async () => {
-    // Seed the SESSION_KEY so the lazy initializer derives bannerState='pre_auth'
-    // without needing a ?invite= URL param.
-    sessionStorage.setItem(SESSION_KEY, 'token-abc');
-    mockSwitchMode.mockRejectedValueOnce(new Error('transient firestore failure'));
-
-    const { result } = renderHook(() =>
-      useInvitationLanding({ localProjectCount: 0, appDataLoading: false })
-    );
-
-    // Initial state — pre_auth from the lazy initializer reading SESSION_KEY.
-    expect(result.current.bannerState).toBe('pre_auth');
-
-    // Effect 2 fires the flip; await its rejection branch.
-    await waitFor(() => {
-      expect(mockSwitchMode).toHaveBeenCalledWith('cloud');
-    });
-    await waitFor(() => {
-      expect(result.current.bannerState).toBe('idle');
-    });
-
-    // Symmetry with dismiss(): SESSION_KEY consumed before transitioning so a
-    // reload mid-state cannot rehydrate pre_auth (LESSONS-LEARNED §59).
-    expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
-
-    // Logged, not silently swallowed.
-    expect(warnSpy).toHaveBeenCalledWith(
-      '[useInvitationLanding] cloud auto-flip failed:',
-      expect.any(Error)
-    );
-  });
 });
 
 describe('useInvitationLanding — starting state', () => {
@@ -164,66 +81,6 @@ describe('useInvitationLanding — invitation link', () => {
     expect(sessionStorage.getItem(SESSION_KEY)).toBe('tok-123');
     expect(window.location.pathname).toBe('/');
     expect(window.location.search).toBe('?tab=chart&view=list');
-  });
-});
-
-describe('useInvitationLanding — automatic switch to cloud storage', () => {
-  // Suspected defect: the hook asks for the switch as soon as app data has
-  // loaded, whether or not anyone is signed in. An invitee arriving from the
-  // link usually is not. StorageContext's switchMode then refuses ("You must
-  // sign in before switching to cloud storage."), records that as switchError
-  // and resolves instead of rejecting, and the once-only guard stops a retry
-  // after the invitee signs in, so they stay in local storage. These tests
-  // check when the hook asks for the switch; a fix that waits for sign-in
-  // should change them.
-  beforeEach(() => {
-    // This session arrived through an invitation link.
-    sessionStorage.setItem(SESSION_KEY, 'tok-123');
-  });
-
-  it('waits until app data has finished loading before switching to cloud', () => {
-    const { result, rerender } = renderLanding({ localProjectCount: 0, appDataLoading: true });
-    expect(result.current.bannerState).toBe('pre_auth');
-    expect(mockSwitchMode).not.toHaveBeenCalled();
-
-    rerender(READY_TO_SWITCH);
-    expect(mockSwitchMode).toHaveBeenCalledTimes(1);
-    expect(mockSwitchMode).toHaveBeenCalledWith('cloud');
-  });
-
-  it('does not switch to cloud when this browser already holds a local project', () => {
-    // Control: the same arrival with no local projects does switch.
-    const control = renderLanding(READY_TO_SWITCH);
-    expect(mockSwitchMode).toHaveBeenCalledWith('cloud');
-    control.unmount();
-    mockSwitchMode.mockClear();
-
-    const { result } = renderLanding({ localProjectCount: 1, appDataLoading: false });
-    expect(result.current.bannerState).toBe('pre_auth');
-    expect(mockSwitchMode).not.toHaveBeenCalled();
-  });
-
-  it('does not switch to cloud when Firebase is unavailable in this build', () => {
-    // Control: the same arrival with Firebase available does switch.
-    const control = renderLanding(READY_TO_SWITCH);
-    expect(mockSwitchMode).toHaveBeenCalledWith('cloud');
-    control.unmount();
-    mockSwitchMode.mockClear();
-
-    firebaseState.available = false;
-    const { result } = renderLanding(READY_TO_SWITCH);
-    expect(result.current.bannerState).toBe('pre_auth');
-    expect(mockSwitchMode).not.toHaveBeenCalled();
-  });
-
-  it('switches to cloud only once, even when app data reloads afterwards', () => {
-    const { rerender } = renderLanding(READY_TO_SWITCH);
-    expect(mockSwitchMode).toHaveBeenCalledTimes(1);
-
-    // Switching storage reloads app data: loading goes true, then false again.
-    rerender({ localProjectCount: 0, appDataLoading: true });
-    rerender(READY_TO_SWITCH);
-    expect(mockSwitchMode).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -349,7 +206,7 @@ function landAndSignIn() {
   const view = renderLanding();
   expect(view.result.current.bannerState).toBe('pre_auth');
   authState.user = { uid: 'u-1' };
-  view.rerender(NO_SWITCH);
+  view.rerender();
   expect(view.result.current.bannerState).toBe('claiming');
   return view;
 }
@@ -363,7 +220,7 @@ describe('useInvitationLanding — signing in and out (v0.36.2)', () => {
   it('stays in pre_auth while nobody is signed in, as on a signed-out landing', () => {
     sessionStorage.setItem(SESSION_KEY, 'tok-123');
     const { result, rerender } = renderLanding();
-    rerender(NO_SWITCH);
+    rerender();
     expect(result.current.bannerState).toBe('pre_auth');
     expect(sessionStorage.getItem(SESSION_KEY)).toBe('tok-123');
   });
@@ -371,7 +228,7 @@ describe('useInvitationLanding — signing in and out (v0.36.2)', () => {
   it('signing out while claiming goes idle and consumes the token (R2)', () => {
     const { result, rerender } = landAndSignIn();
     authState.user = null;
-    rerender(NO_SWITCH);
+    rerender();
     expect(result.current.bannerState).toBe('idle');
     expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
   });
@@ -419,7 +276,7 @@ describe('useInvitationLanding — the claim settles (v0.36.2)', () => {
     expect(result.current.bannerState).toBe('failed');
 
     authState.user = { uid: 'u-1' };
-    rerender(NO_SWITCH);
+    rerender();
     expect(result.current.bannerState).toBe('failed');
     expect(result.current.settled).toEqual({ outcome: 'none', email: null });
   });
@@ -429,7 +286,7 @@ describe('useInvitationLanding — the claim settles (v0.36.2)', () => {
     const { result, rerender } = renderLanding();
     dispatchClaim(claimDetail('Alpha'));
     authState.user = { uid: 'u-1' };
-    rerender(NO_SWITCH);
+    rerender();
     expect(result.current.bannerState).toBe('claimed');
   });
 
@@ -519,7 +376,7 @@ describe('useInvitationLanding — the 30-second last resort (v0.36.2)', () => {
     expect(result.current.bannerState).toBe('pre_auth');
 
     authState.user = { uid: 'u-1' };
-    rerender(NO_SWITCH);
+    rerender();
     expect(result.current.bannerState).toBe('claiming');
 
     act(() => {

@@ -23,13 +23,12 @@ vi.mock('../../hooks/useInvitationLanding', () => ({ useInvitationLanding: () =>
 vi.mock('../../../context/AuthContext', () => ({
   // `user: null`, as AuthContextType has it: since v0.36.2 the banner reads the user (R10), and a missing field reads
   // as signed in.
-  useAuth: () => ({ user: null, firebaseAvailable: true, signInWithGoogle: vi.fn(), signInWithMicrosoft: vi.fn() }),
+  useAuth: () => ({ user: null, status: 'signedOut', firebaseAvailable: true }),
 }));
 vi.mock('../../../context/AppDataContext', () => ({
-  useAppData: () => ({ data: { projects: [{ id: 'p1', name: 'Alpha' }], releases: [] }, loading: false }),
+  useAppData: () => ({ data: { projects: [{ id: 'p1', name: 'Alpha' }], releases: [] }, loading: false, claimReload: 'none' }),
 }));
 vi.mock('../../../context/ThemeContext', () => ({ useTheme: () => ({ colors: LIGHT_THEME, resolvedTheme: 'light' }) }));
-vi.mock('../../../context/StorageContext', () => ({ useStorage: () => ({ mode: 'local' }) }));
 
 /** The notice's own box: the frame's element, which must carry no look of its own. */
 function expectFrameNotice(el: HTMLElement, variant: 'info' | 'caution' | 'success') {

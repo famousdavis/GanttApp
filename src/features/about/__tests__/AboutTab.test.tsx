@@ -122,12 +122,13 @@ describe('the About page (contract §7 About)', () => {
     expect(more.querySelector('.sf-sr')!.textContent).toBe(' (opens in a new tab)');
   });
 
-  it('Your data and storage: the two shared paragraphs word for word, then GanttApp\'s one line (as amended)', () => {
+  it('Your data and storage: the two shared paragraphs word for word, then GanttApp\'s own two (v0.40.0)', () => {
     const { section, paras } = renderAbout();
     expect(paras(section('Your data and storage'))).toEqual([
-      `Unless you sign in and choose cloud storage, ${TITLE} keeps your projects in this browser, on this device, and sends them to no server. Clearing this site's data deletes them, so export a backup from time to time.`,
-      'If you sign in, with Google or with a Microsoft work or school account, and choose cloud storage, your projects are saved to your account in Google Firebase, over encrypted (HTTPS) connections. You can then open them on any device and share them with other people.',
-      "Your theme stays in this browser whichever storage you use. Chart colors, toggles and default legend labels are personal: each person sees their own, even on a shared project. A legend label you edit on a project's chart is saved with that project, so everyone who shares it sees it.",
+      `Until you sign in, ${TITLE} keeps your projects in this browser, on this device, and sends them to no server. Clearing this site's data deletes them, so export a backup from time to time.`,
+      `When you sign in, with Google or with a Microsoft work or school account, ${TITLE} shows and saves the projects in your account in Google Firebase, over encrypted (HTTPS) connections, and you can open them on any device and share them with other people. The projects already in this browser stay here until you move them into your account, and signing out shows them. Your account's projects need a connection. Export a backup before you lose access to a work or school account.`,
+      "Edits to your projects (their names, dates and releases) that haven't reached your account when you sign out, or are signed out, can be kept in this browser for that account, and offered the next time it signs in here.",
+      "Your theme stays in this browser, signed in or not. Chart colors, toggles and default legend labels are personal: each person sees their own, even on a shared project. A legend label you edit on a project's chart is saved with that project, so everyone who shares it sees it.",
     ]);
   });
 
@@ -169,7 +170,7 @@ describe('the About page (contract §7 About)', () => {
     expect(onOpenChangelog).toHaveBeenCalledOnce();
   });
 
-  it('every ® and ™ is the glyph alone in a .sf-mark, the ™ also .sf-mark--tm', () => {
+  it('every ® and ™ is the glyph alone in a .sf-mark; the ™ of this page\'s own text also .sf-mark--tm, the account module\'s .sf-mark--inline', () => {
     const { about } = renderAbout();
     const walker = document.createTreeWalker(about, NodeFilter.SHOW_TEXT);
     const marks: Text[] = [];
@@ -178,7 +179,7 @@ describe('the About page (contract §7 About)', () => {
     for (const t of marks) {
       expect(t.textContent).toMatch(/^[®™]$/);
       expect(t.parentElement).toHaveClass('sf-mark');
-      if (t.textContent === '™') expect(t.parentElement).toHaveClass('sf-mark--tm');
+      if (t.textContent === '™') expect(t.parentElement!.className).toMatch(/sf-mark--(tm|inline)/);
     }
   });
 

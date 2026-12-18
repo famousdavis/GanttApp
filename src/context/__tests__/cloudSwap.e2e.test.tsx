@@ -3,8 +3,10 @@
 // See LICENSE file in the project root for full license text.
 
 // End to end: what reaches the cloud when the app swaps to a new cloud storage
-// service — on page load in cloud mode, on the Cloud radio in Settings, and on
-// the upload prompt — before, during and after that service's first load.
+// service — when a page restores a session, and when a person signs in from a
+// page showing this browser's projects — before, during and after that
+// service's first load. (Until v0.40.0 the second was the Cloud radio in
+// Settings and the upload prompt. Signing in uploads nothing now.)
 //
 // Nothing of the app is mocked: the auth, storage and app-data providers, the
 // cloud service, its save executor and the Settings tab are all real. Only
@@ -26,7 +28,7 @@
 // not be called before its own loadAppData has resolved — never on the writes.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, act, fireEvent, type RenderResult } from '@testing-library/react';
+import { render, screen, act, type RenderResult } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import type { AppData } from '../../shared/types/app';
 
@@ -143,8 +145,8 @@ vi.mock('firebase/firestore', async () => {
 });
 
 vi.mock('firebase/auth', () => {
-  class GoogleAuthProvider { addScope() {} }
-  class OAuthProvider { addScope() {} }
+  class GoogleAuthProvider { addScope() {} setCustomParameters() {} }
+  class OAuthProvider { addScope() {} setCustomParameters() {} }
   const user = {
     uid: 'u1', email: 'ann@example.com', displayName: 'Ann Lee', photoURL: null,
     emailVerified: true, providerData: [{ providerId: 'google.com' }],
@@ -157,7 +159,12 @@ vi.mock('firebase/auth', () => {
       const timer = setTimeout(() => callback(fake.state.signedIn ? user : null), 0);
       return () => { clearTimeout(timer); listeners.splice(listeners.indexOf(callback), 1); };
     },
-    signInWithPopup: async () => {},
+    // A person signs in: the listeners hear before the window's promise resolves, as Firebase's do.
+    signInWithPopup: async () => {
+      fake.state.signedIn = true;
+      listeners.slice().forEach((callback) => callback(user));
+      return { user };
+    },
     // Signing out tells every listener, as Firebase's does — once, on the change.
     signOut: async () => {
       if (!fake.state.signedIn) return;
@@ -175,6 +182,7 @@ vi.mock('../../lib/firebase', () => ({
   auth: fake.auth,
   db: {},
   isFirebaseAvailable: true,
+  replaceFirestore: async () => {},
   getSendInvitationEmail: () => null,
   getClaimPendingInvitations: () => null,
   getRevokeInvite: () => null,
@@ -183,6 +191,9 @@ vi.mock('../../lib/firebase', () => ({
 
 import { FullWrapper } from '../../test/FullWrapper';
 import { SettingsTab } from '../../features/settings/SettingsTab';
+import { UnreachableBody } from '../../features/account/components/AccountNotices';
+import { signInWith } from '../../features/account/lib/controller';
+import { newPage, signedInBefore } from '../../test/account/newPage';
 import { TOS_VERSION } from '../../lib/version';
 import { useAppData } from '../AppDataContext';
 import { useStorage } from '../StorageContext';
@@ -191,7 +202,6 @@ import { FirestoreGanttStorageServiceImpl } from '../../shared/storage/firestore
 // ---------------------------------------------------------------------------
 // Seeds
 
-const MODE_KEY = 'ganttapp-storage-mode';
 const SETTINGS_PATH = 'ganttapp_settings/u1';
 /** A complete settings document with no default values, so any rewrite shows. */
 const CLOUD_SETTINGS = {
@@ -315,24 +325,18 @@ const loadsEnded = () => events.filter((e) => e.kind === 'load-end').length;
 const cloudWrites = () => fake.state.writes.filter((w) => /^ganttapp_(projects|settings)\//.test(w.path));
 const projectDoc = (id: string) => fake.state.docs.get(`ganttapp_projects/${id}`);
 const settingsDoc = () => fake.state.docs.get(SETTINGS_PATH);
-const cloudProjects = () => Array.from(fake.state.docs.keys())
-  .filter((p) => /^ganttapp_projects\/[^/]+$/.test(p))
-  .map((p) => ({ id: p.split('/')[1], name: fake.state.docs.get(p)!.name as string }));
-/** The id the upload gave a local project (a new one: a read of a missing doc is denied). */
-const uploadedIdOf = (localId: string, name: string) => cloudWrites()
-  .find((w) => w.op === 'set' && /^ganttapp_projects\/[^/]+$/.test(w.path) && w.data?.name === name
-    && !w.path.endsWith(`/${localId}`))?.path.split('/')[1];
 
 // ---------------------------------------------------------------------------
 // The app
 
 /** Reads the real hooks, so a test can see what the app holds in memory. */
 function Probe() {
-  const { data, loading, preparedBy } = useAppData();
+  const { data, loading, preparedBy, unreachable } = useAppData();
   const { mode } = useStorage();
   return (
     <section>
       <p data-testid="probe-state">{`${mode} ${loading ? 'loading' : 'ready'}`}</p>
+      {unreachable && <UnreachableBody />}
       <p data-testid="probe-prepared-by">{preparedBy}</p>
       <ul data-testid="probe-projects">{data.projects.map((p) => <li key={p.id}>{p.name}</li>)}</ul>
     </section>
@@ -341,6 +345,7 @@ function Probe() {
 
 let view: RenderResult | null = null;
 function renderApp(extra?: ReactNode) {
+  newPage();
   view = render(<FullWrapper><SettingsTab /><Probe />{extra}</FullWrapper>);
   return view;
 }
@@ -359,32 +364,22 @@ async function waitUntil(check: () => boolean, what: string, maxMs = 5000) {
   throw new Error(`timed out waiting for ${what}`);
 }
 
-const cloudRadio = () => screen.getByRole('radio', { name: /Cloud \(sync across devices\)/ }) as HTMLInputElement;
-const signedIn = () => screen.queryByText(/Signed in as/) !== null && probeState()?.endsWith('ready') === true;
+const signedOutAndReady = () => probeState() === 'local ready';
 
-/** Page load with the stored mode 'cloud': the mount restores the cloud service. */
+/** A page load that restores a session. */
 async function loadPageInCloudMode() {
-  localStorage.setItem(MODE_KEY, 'cloud');
+  signedInBefore();
   renderApp();
   await waitUntil(() => loadsEnded() >= 1, 'the first cloud load');
 }
 
-/** Settings → Cloud radio, confirming the upload when local projects exist. */
-async function chooseCloud() {
+/** A person signs in from a page showing this browser's projects. */
+async function signInHere() {
+  fake.state.signedIn = false;
   renderApp();
-  await waitUntil(() => signedIn() && !cloudRadio().disabled, 'sign-in');
-  fireEvent.click(cloudRadio());
-  const upload = screen.queryByRole('button', { name: 'Upload to Cloud' });
-  if (upload) fireEvent.click(upload);
-  await waitUntil(() => loadsEnded() >= 1, 'the first cloud load');
-}
-
-/** Stored mode 'cloud' plus local projects: the mount asks, and the test confirms. */
-async function confirmUploadPrompt() {
-  localStorage.setItem(MODE_KEY, 'cloud');
-  renderApp();
-  await waitUntil(() => screen.queryByRole('button', { name: 'Upload to Cloud' }) !== null, 'the upload prompt');
-  fireEvent.click(screen.getByRole('button', { name: 'Upload to Cloud' }));
+  await waitUntil(signedOutAndReady, 'this browser\'s projects');
+  localStorage.setItem('spert_tos_accepted_version', TOS_VERSION);
+  await act(async () => { await signInWith('google'); });
   await waitUntil(() => loadsEnded() >= 1, 'the first cloud load');
 }
 
@@ -416,7 +411,7 @@ describe('swapping to a cloud storage service', () => {
     vi.restoreAllMocks();
   });
 
-  describe('page load in cloud mode', () => {
+  describe('a page load that restores a session', () => {
     // Fails only when both the context guard and the service guard are removed.
     it('with no projects anywhere, leaves the cloud settings as they were', async () => {
       seedSettings();
@@ -480,37 +475,23 @@ describe('swapping to a cloud storage service', () => {
     });
   });
 
-  describe('the Cloud radio and the upload prompt', () => {
+  describe('signing in from this browser\'s projects', () => {
     // Fails only when both the context guard and the service guard are removed.
     it('with no local projects, leaves the cloud settings as they were', async () => {
       seedSettings();
-      await chooseCloud();
+      await signInHere();
       await wait(600);
 
       expect(settingsDoc()).toEqual(CLOUD_SETTINGS);
     });
 
-    // The switch skips p1 (already in the cloud); the 200 ms save timer fires
-    // before the load (120 ms per read).
+    // The 200 ms save timer fires before the load (120 ms per read).
     // Fails only when both the context guard and the service guard are removed.
     it('with a local copy of a shared project and a slow load, the project keeps its collaborator', async () => {
       seedTwoProjects();
       seedLocal([{ id: 'p1', name: 'Alpha (this browser)' }], [localRelease('p1', 'r1', 'Kickoff')]);
       fake.config.readDelayMs = 120;
-      await chooseCloud();
-      await wait(800);
-
-      expect(projectDoc('p1')?.members).toEqual(SHARED);
-    });
-
-    // As above, through the prompt the page shows when the stored mode is
-    // 'cloud' and this browser has local projects.
-    // Fails only when both the context guard and the service guard are removed.
-    it('the upload prompt, confirmed with a local copy of a shared project and a slow load: the project keeps its collaborator', async () => {
-      seedTwoProjects();
-      seedLocal([{ id: 'p1', name: 'Alpha (this browser)' }], [localRelease('p1', 'r1', 'Kickoff')]);
-      fake.config.readDelayMs = 120;
-      await confirmUploadPrompt();
+      await signInHere();
       await wait(800);
 
       expect(projectDoc('p1')?.members).toEqual(SHARED);
@@ -522,7 +503,7 @@ describe('swapping to a cloud storage service', () => {
     // Fails only when both the context guard and the service guard are removed.
     it('with a stale local copy and a fast load, the other device\'s project, the new release and the rename survive', async () => {
       seedStaleCopyScenario();
-      await chooseCloud();
+      await signInHere();
       await wait(600);
 
       expect(projectDoc('p9')).toBeDefined();
@@ -534,47 +515,27 @@ describe('swapping to a cloud storage service', () => {
     it('with a stale local copy and a first snapshot from the cache, queues nothing on the new service before its load', async () => {
       seedStaleCopyScenario();
       fake.config.snapshots = 'cache-first';
-      await chooseCloud();
+      await signInHere();
       await wait(400);
 
       expect(callsBeforeOwnLoad('save')).toEqual([]);
     });
 
-    // A project never uploaded: the read of its missing doc is denied, so the
-    // upload gives it a new id. The 200 ms save timer fires before the load.
-    // Fails only when both the context guard and the service guard are removed.
-    it('with a never-uploaded project and a slow load, the cloud holds one copy of it', async () => {
+    // Signing in sends nothing of this browser (I12): before v0.40.0 it uploaded the project.
+    it.each([
+      { load: 'a slow load', readDelayMs: 120, snapshots: 'never' as const },
+      { load: 'a fast load', readDelayMs: 5, snapshots: 'never' as const },
+      { load: 'a first snapshot from the cache', readDelayMs: 5, snapshots: 'cache-first' as const },
+    ])('with a project only this browser has and $load, the account gets no copy of it and it stays here', async ({ readDelayMs, snapshots }) => {
       seedNeverUploaded();
-      fake.config.readDelayMs = 120;
-      await chooseCloud();
+      const before = localStorage.getItem('ganttAppData');
+      Object.assign(fake.config, { readDelayMs, snapshots });
+      await signInHere();
       await wait(800);
 
-      expect(cloudProjects().filter((p) => p.name === 'Local Plan')).toHaveLength(1);
-    });
-
-    // As above, with the load done before the 200 ms save timer and no snapshot.
-    // Fails only when both the context guard and the service guard are removed.
-    it('with a never-uploaded project and a fast load, the cloud holds one copy, the uploaded one, with its releases', async () => {
-      seedNeverUploaded();
-      await chooseCloud();
-      await wait(600);
-      const uploadedId = uploadedIdOf('L1', 'Local Plan');
-
-      expect(cloudProjects().filter((p) => p.name === 'Local Plan')).toHaveLength(1);
-      expect(uploadedId).toBeDefined(); // the upload ran, under a new id
-      expect(projectDoc(uploadedId!)).toBeDefined();
-      expect(fake.state.docs.get(`ganttapp_projects/${uploadedId}/releases/l1r1`)).toBeDefined();
-    });
-
-    // Masked: asserted at the queue. Fails when the context guard is removed.
-    it('with a never-uploaded project and a first snapshot from the cache, queues nothing on the new service before its load', async () => {
-      seedNeverUploaded();
-      fake.config.snapshots = 'cache-first';
-      await chooseCloud();
-      await wait(400);
-
       expect(callsBeforeOwnLoad('save')).toEqual([]);
+      expect(cloudWrites()).toEqual([]);
+      expect(localStorage.getItem('ganttAppData')).toBe(before);
     });
   });
 });
-

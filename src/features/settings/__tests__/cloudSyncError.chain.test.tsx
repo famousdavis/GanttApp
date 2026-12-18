@@ -2,19 +2,17 @@
 // Licensed under the GNU General Public License v3.0.
 // See LICENSE file in the project root for full license text.
 
-// End to end: a cloud save that fails shows "Cloud sync error: …" in Settings,
-// and the next save that succeeds clears it. Nothing of the app is mocked —
-// the auth, storage and app-data providers, the cloud service, its save
-// executor and the Settings tab are all real. Only firebase/* (an in-memory
-// Firestore and a signed-in user) and lib/firebase are replaced: without
-// Firebase config, lib/firebase has no app and cloud mode can never start.
+// End to end: a cloud save that fails shows "Cloud sync error: …" at the top of
+// the page (until v0.40.0, in Settings), and the next save that succeeds clears
+// it. Nothing of the app is mocked — the auth, storage and app-data providers,
+// the session, the cloud service, its save executor and the Settings tab are
+// all real. Only firebase/* (an in-memory Firestore and a signed-in user) and
+// lib/firebase are replaced.
 //
-// Each test reaches the cloud through a different door, because each door
-// must hand the error callback on: restoring cloud mode on load, confirming
-// the upload prompt, and choosing Cloud in Settings. Each checks both things
-// that callback carries: the error, and the all-clear a later good save
-// sends. A door that passed on only the errors would leave the message on
-// screen after the cloud had recovered.
+// Each test reaches the account through a different door, because each door
+// must hand the error callback on: restoring a session, and signing in. Each
+// checks both things that callback carries: the error, and the all-clear a
+// later good save sends.
 //
 // The fixed wait below lets the cloud load settle, and any save it starts
 // finish, before the failure is armed, so the failure lands on the user's own
@@ -86,20 +84,24 @@ vi.mock('firebase/firestore', async () => {
   return { ...fake.api, runTransaction: transactionOverFake(fake.api, fake.state.docs) };
 });
 
+const session = vi.hoisted(() => ({ signedIn: true }));
+
 vi.mock('firebase/auth', () => {
-  class GoogleAuthProvider { addScope() {} }
-  class OAuthProvider { addScope() {} }
+  class GoogleAuthProvider { addScope() {} setCustomParameters() {} }
+  class OAuthProvider { addScope() {} setCustomParameters() {} }
   const user = {
     uid: 'u1', email: 'ann@example.com', displayName: 'Ann Lee', photoURL: null,
     emailVerified: true, providerData: [{ providerId: 'google.com' }],
   };
+  let report: (u: typeof user | null) => void = () => {};
   return {
-    // Signed in: the callback fires once, just after mount, as Firebase's does.
-    onAuthStateChanged: (_auth: unknown, callback: (u: typeof user) => void) => {
-      const timer = setTimeout(() => callback(user), 0);
+    // The callback fires once, just after mount, and again at a sign-in, as Firebase's does.
+    onAuthStateChanged: (_auth: unknown, callback: (u: typeof user | null) => void) => {
+      report = callback;
+      const timer = setTimeout(() => callback(session.signedIn ? user : null), 0);
       return () => clearTimeout(timer);
     },
-    signInWithPopup: vi.fn(),
+    signInWithPopup: async () => { report(user); return { user }; },
     signOut: vi.fn().mockResolvedValue(undefined),
     GoogleAuthProvider,
     OAuthProvider,
@@ -111,6 +113,7 @@ vi.mock('../../../lib/firebase', () => ({
   auth: { currentUser: { uid: 'u1' } },
   db: {},
   isFirebaseAvailable: true,
+  replaceFirestore: async () => {},
   getSendInvitationEmail: () => null,
   getClaimPendingInvitations: () => null,
   getRevokeInvite: () => null,
@@ -118,6 +121,10 @@ vi.mock('../../../lib/firebase', () => ({
 }));
 
 import { FullWrapper } from '../../../test/FullWrapper';
+import { newPage, signedInBefore } from '../../../test/account/newPage';
+import { SaveFailedNotice } from '../../account/components/AccountNotices';
+import { signInWith } from '../../account/lib/controller';
+import { getSession } from '../../account/lib/sessionStore';
 import { SettingsTab } from '../SettingsTab';
 import { TOS_VERSION } from '../../../lib/version';
 
@@ -134,20 +141,29 @@ function commitField(label: string, value: string) {
   fireEvent.blur(input); // the attribution fields commit on blur, not on change
 }
 
-async function expectCloudMode() {
-  await screen.findByText(/Signed in as/);
-  await waitFor(() => expect(screen.getByRole('radio', { name: /Cloud \(sync across devices\)/ })).toBeChecked());
+const failThenRecover = async () => {
+  await waitFor(() => expect(getSession().status).toBe('signedIn'));
   await settle();
-}
+  expect(screen.queryByText(/Cloud sync error/)).toBeNull();
+
+  fake.state.failCommits = FAILURE;
+  commitField('Name', 'Ann');
+  expect(await screen.findByText(SHOWN)).toBeInTheDocument();
+
+  fake.state.failCommits = null;
+  commitField('Identifier', 'Team 1');
+  await waitFor(() => expect(screen.queryByText(/Cloud sync error/)).toBeNull());
+};
+const renderApp = () => {
+  newPage();
+  render(<FullWrapper><SaveFailedNotice /><SettingsTab /></FullWrapper>);
+};
 
 describe('cloud sync error, end to end', () => {
   beforeEach(() => {
     localStorage.clear();
     fake.state.docs.clear();
     fake.state.failCommits = null;
-    // Satisfy the terms-of-service gate from the local cache, so the user is
-    // let through by the check itself rather than by its error fallback.
-    localStorage.setItem('spert_tos_accepted_version', TOS_VERSION);
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
@@ -156,53 +172,34 @@ describe('cloud sync error, end to end', () => {
     vi.restoreAllMocks();
   });
 
-  it('restoring cloud mode on load: a failed save shows the error, and the next good save clears it', async () => {
-    localStorage.setItem('ganttapp-storage-mode', 'cloud');
-    render(<FullWrapper><SettingsTab /></FullWrapper>);
-    await expectCloudMode();
-    expect(screen.queryByText(/Cloud sync error/)).toBeNull();
-
-    fake.state.failCommits = FAILURE;
-    commitField('Name', 'Ann');
-    expect(await screen.findByText(SHOWN)).toBeInTheDocument();
-
-    fake.state.failCommits = null;
-    commitField('Identifier', 'Team 1');
-    await waitFor(() => expect(screen.queryByText(/Cloud sync error/)).toBeNull());
+  it('a restored session: a failed save shows the error, and the next good save clears it', async () => {
+    signedInBefore();
+    session.signedIn = true;
+    renderApp();
+    await failThenRecover();
   });
 
-  it('confirming the upload prompt: a failed save shows the error, and the next good save clears it', async () => {
-    localStorage.setItem('ganttapp-storage-mode', 'cloud');
-    localStorage.setItem('ganttAppData', JSON.stringify({ projects: [{ id: 'p1', name: 'Alpha' }], releases: [] }));
-    render(<FullWrapper><SettingsTab /></FullWrapper>);
-    fireEvent.click(await screen.findByRole('button', { name: 'Upload to Cloud' }));
-    await expectCloudMode();
-    expect(screen.queryByText(/Cloud sync error/)).toBeNull();
-
-    fake.state.failCommits = FAILURE;
-    commitField('Name', 'Ann');
-    expect(await screen.findByText(SHOWN)).toBeInTheDocument();
-
-    fake.state.failCommits = null;
-    commitField('Identifier', 'Team 1');
-    await waitFor(() => expect(screen.queryByText(/Cloud sync error/)).toBeNull());
+  it('a sign-in: a failed save shows the error, and the next good save clears it', async () => {
+    session.signedIn = false;
+    renderApp();
+    await settle();
+    localStorage.setItem('spert_tos_accepted_version', TOS_VERSION);
+    await act(async () => { await signInWith('google'); });
+    await failThenRecover();
   });
 
-  it('choosing Cloud in Settings: a failed save shows the error, and the next good save clears it', async () => {
-    render(<FullWrapper><SettingsTab /></FullWrapper>);
-    await screen.findByText(/Signed in as/);
-    const cloudRadio = screen.getByRole('radio', { name: /Cloud \(sync across devices\)/ });
-    await waitFor(() => expect(cloudRadio).toBeEnabled());
-    fireEvent.click(cloudRadio);
-    await expectCloudMode();
-    expect(screen.queryByText(/Cloud sync error/)).toBeNull();
-
+  it('"Got it" hides it until the next failure', async () => {
+    signedInBefore();
+    session.signedIn = true;
+    renderApp();
+    await waitFor(() => expect(getSession().status).toBe('signedIn'));
+    await settle();
     fake.state.failCommits = FAILURE;
     commitField('Name', 'Ann');
+    await screen.findByText(SHOWN);
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    expect(screen.queryByText(SHOWN)).toBeNull();
+    commitField('Name', 'Bea');
     expect(await screen.findByText(SHOWN)).toBeInTheDocument();
-
-    fake.state.failCommits = null;
-    commitField('Identifier', 'Team 1');
-    await waitFor(() => expect(screen.queryByText(/Cloud sync error/)).toBeNull());
   });
 });

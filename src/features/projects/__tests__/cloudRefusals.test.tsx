@@ -124,7 +124,7 @@ describe('projects in a cloud session whose data never loaded', () => {
   });
 
   it('says a copy did not happen when the snapshot copy is refused', async () => {
-    ctx.storage = cloudStorage(true, { saveSnapshots: vi.fn(async () => { throw refusal(); }) });
+    ctx.storage = cloudStorage(true, { changeSnapshots: vi.fn(async () => { throw refusal(); }) });
     const { result } = renderHook(() => useProjects());
 
     await act(() => result.current.cloneProject('p1'));
@@ -145,10 +145,14 @@ describe('importing in a cloud session whose data never loaded', () => {
     return { target: input, currentTarget: input } as unknown as React.ChangeEvent<HTMLInputElement>;
   }
 
-  function setup(storage: ReturnType<typeof cloudStorage>, onReplaceSnapshots = vi.fn(async (_s: Snapshot[]) => {})) {
+  function setup(storage: ReturnType<typeof cloudStorage>, onChangeSnapshots = vi.fn(async (_add: Snapshot[], _remove: Snapshot[]) => {})) {
     const updateData = vi.fn();
+    const onReplaceSnapshots = vi.fn(async (_s: Snapshot[]) => {});
+    const data = { projects: [{ id: 'p1', name: 'Alpha' }], releases: [] };
     const hook = renderHook(() => useImportState({
-      data: { projects: [{ id: 'p1', name: 'Alpha' }], releases: [] },
+      data,
+      onChangeSnapshots,
+      beginImport: () => ({ latest: () => data, end: () => {} }),
       storage,
       updateData,
       onReplaceSnapshots,
@@ -156,7 +160,7 @@ describe('importing in a cloud session whose data never loaded', () => {
       setSelectedProjectId: vi.fn(),
       appDataLoading: false,
     }));
-    return { ...hook, updateData, onReplaceSnapshots };
+    return { ...hook, updateData, onReplaceSnapshots, onChangeSnapshots };
   }
 
   beforeEach(() => {
@@ -168,12 +172,12 @@ describe('importing in a cloud session whose data never loaded', () => {
   });
 
   it('refuses a merge import before anything changes', async () => {
-    const { result, updateData, onReplaceSnapshots } = setup(cloudStorage(false));
+    const { result, updateData, onChangeSnapshots } = setup(cloudStorage(false));
     await act(() => result.current.handleImport(changeEvent(projectExport)) as unknown as Promise<void>);
     await act(async () => { result.current.handleConfirmMerge(); });
 
     expect(updateData).not.toHaveBeenCalled();
-    expect(onReplaceSnapshots).not.toHaveBeenCalled();
+    expect(onChangeSnapshots).not.toHaveBeenCalled();
     expect(result.current.importBanner).toEqual({ kind: 'error', text: `Nothing was imported. ${REASON}` });
   });
 

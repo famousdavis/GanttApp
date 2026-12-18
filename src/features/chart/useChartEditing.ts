@@ -48,6 +48,9 @@ export function useChartEditing(activeProjectId?: string) {
   // Release name editing
   const [editingReleaseId, setEditingReleaseId] = useState<string | null>(null);
   const [tempReleaseName, setTempReleaseName] = useState('');
+  // v0.40.0: the name the editor opened with. A reload leaves the editor open,
+  // so writing an unchanged name back could undo a newer one.
+  const [seededReleaseName, setSeededReleaseName] = useState('');
 
   // Date editing
   const [editingDateInfo, setEditingDateInfo] = useState<DateEditInfo | null>(null);
@@ -128,11 +131,12 @@ export function useChartEditing(activeProjectId?: string) {
   const startEditReleaseName = (releaseId: string, currentName: string) => {
     setEditingReleaseId(releaseId);
     setTempReleaseName(currentName);
+    setSeededReleaseName(currentName);
   };
 
   const saveReleaseNameEdit = () => {
     const sanitizedName = sanitizeString(tempReleaseName);
-    if (editingReleaseId && sanitizedName) {
+    if (editingReleaseId && sanitizedName && tempReleaseName !== seededReleaseName) {
       const updatedReleases = data.releases.map(r =>
         r.id === editingReleaseId ? { ...r, name: sanitizedName } : r
       );

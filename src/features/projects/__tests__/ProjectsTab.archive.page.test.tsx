@@ -655,7 +655,7 @@ describe('archive and tile colour on the page', () => {
       // v0.39.1: the tile leaves once its snapshots are removed, after the click.
       await waitFor(() => expect(screen.queryByRole('button', { name: new RegExp(`releases for ${target}$`) })).toBeNull());
       expect(screen.getByText('Show archived (1)')).toBeTruthy();
-      expect(openButton(focus)).toHaveFocus();
+      await waitFor(() => expect(openButton(focus)).toHaveFocus()); // an effect, after the tile has left
     });
 
     it('moves focus to New Project when no shown tile is left', async () => {
@@ -664,7 +664,7 @@ describe('archive and tile colour on the page', () => {
       fireEvent.click(tileButton('A', 'Delete project'));
       fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
       await screen.findByText(/^All projects are archived/);
-      expect(newProject()).toHaveFocus();
+      await waitFor(() => expect(newProject()).toHaveFocus());
     });
   });
 

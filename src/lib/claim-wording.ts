@@ -3,7 +3,6 @@
 // See LICENSE file in the project root for full license text.
 
 import type { InviteClaimSettledDetail } from './firebase';
-import type { StorageMode } from '../shared/types/storage';
 
 /**
  * What the InvitationBanner says about an invitation claim (v0.36.2, WI-3). Every sentence is built from the claim
@@ -57,15 +56,9 @@ export function listNames(names: readonly string[]): string {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
-/**
- * Outcome 1's second sentence. In cloud mode the claimed project loads into the list (AppDataContext reloads on the
- * claim). In local mode it does not, and an invitee who arrives signed out is always in local mode: the landing's
- * switch to the cloud runs before sign-in and is refused (a known follow-up). So local mode says where to look
- * (WI-3 rulings R13, R16), in the Settings tab's own words.
- */
-export function claimedNextStep(count: number, mode: StorageMode): string {
-  if (mode === 'cloud') return `The project${count > 1 ? 's' : ''} should now appear in your project list.`;
-  return `Switch to Cloud in Settings → Storage to view ${count > 1 ? 'them' : 'it'}.`;
+/** Outcome 1's second sentence, once the project's reload has been applied. */
+export function claimedNextStep(count: number): string {
+  return `The project${count > 1 ? 's' : ''} should now appear in your project list.`;
 }
 
 /** Outcome 2: rows were claimed, none of them for this app. `apps` are display names, de-duplicated in claim order. */

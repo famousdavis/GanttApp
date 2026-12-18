@@ -5,13 +5,11 @@
 import type { MouseEvent } from 'react';
 import Link from 'next/link';
 import { ThemeButton } from './ThemeButton';
-import { StorageStatusChip } from './StorageStatusChip';
+import { AccountChip } from '../../features/account/components/AccountChip';
 
 interface AppHeaderProps {
   /** Shows the Projects tab. */
   onNavigateHome: () => void;
-  /** Opens Cloud Storage from the account chip. */
-  onOpenAccount: () => void;
 }
 
 /*
@@ -34,7 +32,7 @@ interface AppHeaderProps {
  * frame's: solid `--sf-heading` under `prefers-contrast: more`, solid black in print. Guarded by
  * src/lib/__tests__/title-gradient.test.ts and title-gradient.page.test.tsx.
  */
-export function AppHeader({ onNavigateHome, onOpenAccount }: AppHeaderProps) {
+export function AppHeader({ onNavigateHome }: AppHeaderProps) {
   const handleBrandClick = (e: MouseEvent<HTMLAnchorElement>) => {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
@@ -56,7 +54,7 @@ export function AppHeader({ onNavigateHome, onOpenAccount }: AppHeaderProps) {
         <p className="sf-tagline" data-sf="tagline">Visualize release date uncertainty in your project timeline</p>
         <div className="sf-utils" data-sf="utils">
           <ThemeButton />
-          <StorageStatusChip onOpenModal={onOpenAccount} />
+          <AccountChip />
         </div>
       </div>
     </header>

@@ -4,12 +4,13 @@
 
 // Hook for managing snapshot state in the Gantt chart
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Snapshot } from '../../shared/types';
 import { getSnapshotsForProject } from '../../shared/utils/snapshots';
 import { generateId, getTodayFormatted } from '../../shared/utils/dates';
 import { Release, ChartColors } from '../../shared/types';
 import { useStorage } from '../../context/StorageContext';
+import { useAppData } from '../../context/AppDataContext';
 import { sanitizeString, sanitizeFirebaseError } from '../../shared/utils/validation';
 import { isProjectNotSavedError } from '../../shared/storage/cloud-not-saved';
 
@@ -25,8 +26,23 @@ interface SaveSnapshotParams {
 
 export function useSnapshots(selectedProjectId: string) {
   const { storage } = useStorage();
+  const { loadEpoch } = useAppData();
   const [allSnapshots, setAllSnapshots] = useState<Snapshot[]>([]);
   const [activeSnapshotId, setActiveSnapshotId] = useState<string | null>(null);
+  // Raised when a snapshot write starts and again when it ends, so odd while
+  // one runs alone: a list read across either may lack what it wrote.
+  const writesRef = useRef({ running: 0, seen: 0 });
+  const write = useCallback(async <T,>(run: () => Promise<T>): Promise<T> => {
+    const writes = writesRef.current;
+    writes.running += 1;
+    writes.seen += 1;
+    try {
+      return await run();
+    } finally {
+      writes.running -= 1;
+      writes.seen += 1;
+    }
+  }, []);
 
   // Load snapshots on mount (or when storage service changes)
   useEffect(() => {
@@ -36,6 +52,27 @@ export function useSnapshots(selectedProjectId: string) {
     });
     return () => { cancelled = true; };
   }, [storage]);
+
+  // v0.40.0: after a reload of the account (a claimed invitation, a move) the list is read again, or the new project's
+  // snapshots would not show until the next visit. Read from the server or not at all: a failed read keeps the list.
+  useEffect(() => {
+    if (loadEpoch === 0 || storage.mode !== 'cloud') return;
+    let cancelled = false;
+    const writes = writesRef.current;
+    // One that a snapshot write overtook is read again: putting it on screen
+    // would take the new snapshot off it.
+    const read = async () => {
+      let seen: number;
+      let list: Snapshot[];
+      do {
+        seen = writes.seen;
+        list = await storage.loadSnapshotsStrict();
+      } while (!cancelled && (writes.running > 0 || writes.seen !== seen));
+      if (!cancelled) setAllSnapshots(list);
+    };
+    read().catch(() => {});
+    return () => { cancelled = true; };
+  }, [storage, loadEpoch]);
 
   // v0.27.0 (Pass 5, I2): evict snapshots for a project the user has been
   // removed from. No storage.mode gate needed — the ganttapp:project-revoked
@@ -112,7 +149,13 @@ export function useSnapshots(selectedProjectId: string) {
     // message through untouched and maps raw Firebase codes.
     let result: Snapshot[] | null;
     try {
-      result = await storage.addSnapshot(snapshot);
+      result = await write(async () => {
+        const all = await storage.addSnapshot(snapshot);
+        // Optimistic update: append to existing state rather than replacing
+        // with cloud service's return array (avoids Firestore cache staleness)
+        if (all !== null) setAllSnapshots(prev => [...prev, snapshot]);
+        return all;
+      });
     } catch (error) {
       console.error('Failed to save snapshot:', error);
       alert(isProjectNotSavedError(error)
@@ -121,21 +164,15 @@ export function useSnapshots(selectedProjectId: string) {
       return;
     }
 
-    if (result === null) {
-      alert('Snapshot limit reached. Delete old snapshots to save new ones.');
-    } else {
-      // Optimistic update: append to existing state rather than replacing
-      // with cloud service's return array (avoids Firestore cache staleness)
-      setAllSnapshots(prev => [...prev, snapshot]);
-    }
-  }, [selectedProjectId, storage]);
+    if (result === null) alert('Snapshot limit reached. Delete old snapshots to save new ones.');
+  }, [selectedProjectId, storage, write]);
 
   // Delete a snapshot (caller is responsible for confirmation UI)
   const handleDeleteSnapshot = useCallback(async (snapshotId: string) => {
     // v0.28.10: mirror of saveSnapshot. A rejected delete must not remove the
     // snapshot from the UI, or it reads as gone while it is still stored.
     try {
-      await storage.deleteSnapshot(snapshotId);
+      await write(() => storage.deleteSnapshot(snapshotId));
     } catch (error) {
       console.error('Failed to delete snapshot:', error);
       alert(`Snapshot not deleted. ${sanitizeFirebaseError(error)}`);
@@ -145,13 +182,20 @@ export function useSnapshots(selectedProjectId: string) {
     // with cloud service's return array (avoids Firestore cache staleness)
     setAllSnapshots(prev => prev.filter(s => s.id !== snapshotId));
     setActiveSnapshotId(null);
-  }, [storage]);
+  }, [storage, write]);
 
-  // For export: expose the raw setter so import can replace all snapshots
+  // For an import's Replace All
   const replaceAllSnapshots = useCallback(async (snapshots: Snapshot[]) => {
-    await storage.saveSnapshots(snapshots);
+    await write(() => storage.saveSnapshots(snapshots));
     setAllSnapshots(snapshots);
-  }, [storage]);
+  }, [storage, write]);
+
+  // For a merge import (v0.40.0): only the snapshots of the projects it adds or replaces.
+  const changeSnapshots = useCallback(async (add: Snapshot[], remove: Snapshot[]) => {
+    await write(() => storage.changeSnapshots(add, remove));
+    const out = new Set([...add, ...remove].map(s => s.id));
+    setAllSnapshots(prev => [...prev.filter(s => !out.has(s.id)), ...add]);
+  }, [storage, write]);
 
   return {
     snapshots,
@@ -162,6 +206,7 @@ export function useSnapshots(selectedProjectId: string) {
     saveSnapshot,
     deleteSnapshot: handleDeleteSnapshot,
     allSnapshots,
-    replaceAllSnapshots
+    replaceAllSnapshots,
+    changeSnapshots
   };
 }

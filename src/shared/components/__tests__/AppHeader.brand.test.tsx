@@ -9,8 +9,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { AppHeader } from '../AppHeader';
 
-vi.mock('../StorageStatusChip', () => ({
-  StorageStatusChip: () => <button type="button" data-sf="chip">Sign in</button>,
+vi.mock('../../../features/account/components/AccountChip', () => ({
+  AccountChip: () => <button type="button" data-sf="chip">Sign in</button>,
 }));
 vi.mock('../../../context/ThemeContext', () => ({
   useTheme: () => ({ mode: 'system', setMode: vi.fn() }),
@@ -18,7 +18,7 @@ vi.mock('../../../context/ThemeContext', () => ({
 
 function renderHeader() {
   const onNavigateHome = vi.fn();
-  render(<AppHeader onNavigateHome={onNavigateHome} onOpenAccount={vi.fn()} />);
+  render(<AppHeader onNavigateHome={onNavigateHome} />);
   const brand = screen.getByRole('link', { name: 'GanttApp™' });
   return { brand, onNavigateHome };
 }

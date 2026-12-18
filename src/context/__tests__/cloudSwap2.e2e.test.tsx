@@ -40,7 +40,6 @@ const fake = vi.hoisted(() => {
     commitDelayMs: 0,
     /** A read of the settings document is denied: this is how a cloud load fails. */
     denySettingsRead: false,
-    settingsReadsAllowed: 0,
     /** The production rule: a read of a project document that does not exist is denied. */
     denyMissingProjectGet: true,
     /** 'cache-first': each listener fires once from the cache ~5 ms after it opens. */
@@ -84,10 +83,7 @@ const fake = vi.hoisted(() => {
   const readDoc = (path: string) => {
     failIfArmed();
     const exists = state.docs.has(path);
-    if (config.denySettingsRead && path.startsWith('ganttapp_settings/')) {
-      if (config.settingsReadsAllowed <= 0) throw coded('permission-denied');
-      config.settingsReadsAllowed--;
-    }
+    if (config.denySettingsRead && path.startsWith('ganttapp_settings/')) throw coded('permission-denied');
     if (!exists && config.denyMissingProjectGet && /^ganttapp_projects\/[^/]+$/.test(path)) {
       throw coded('permission-denied');
     }
@@ -147,8 +143,8 @@ vi.mock('firebase/firestore', async () => {
 });
 
 vi.mock('firebase/auth', () => {
-  class GoogleAuthProvider { addScope() {} }
-  class OAuthProvider { addScope() {} }
+  class GoogleAuthProvider { addScope() {} setCustomParameters() {} }
+  class OAuthProvider { addScope() {} setCustomParameters() {} }
   const user = {
     uid: 'u1', email: 'ann@example.com', displayName: 'Ann Lee', photoURL: null,
     emailVerified: true, providerData: [{ providerId: 'google.com' }],
@@ -161,7 +157,12 @@ vi.mock('firebase/auth', () => {
       const timer = setTimeout(() => callback(fake.state.signedIn ? user : null), 0);
       return () => { clearTimeout(timer); listeners.splice(listeners.indexOf(callback), 1); };
     },
-    signInWithPopup: async () => {},
+    // A person signs in: the listeners hear before the window's promise resolves, as Firebase's do.
+    signInWithPopup: async () => {
+      fake.state.signedIn = true;
+      listeners.slice().forEach((callback) => callback(user));
+      return { user };
+    },
     // Signing out tells every listener, as Firebase's does — once, on the change.
     signOut: async () => {
       if (!fake.state.signedIn) return;
@@ -179,6 +180,7 @@ vi.mock('../../lib/firebase', () => ({
   auth: fake.auth,
   db: {},
   isFirebaseAvailable: true,
+  replaceFirestore: async () => {},
   getSendInvitationEmail: () => null,
   getClaimPendingInvitations: () => null,
   getRevokeInvite: () => null,
@@ -187,6 +189,9 @@ vi.mock('../../lib/firebase', () => ({
 
 import { FullWrapper } from '../../test/FullWrapper';
 import { SettingsTab } from '../../features/settings/SettingsTab';
+import { UnreachableBody } from '../../features/account/components/AccountNotices';
+import { signInWith, signOutByChoice } from '../../features/account/lib/controller';
+import { newPage, signedInBefore } from '../../test/account/newPage';
 import { TOS_VERSION } from '../../lib/version';
 import { useAppData } from '../AppDataContext';
 import { useStorage } from '../StorageContext';
@@ -195,10 +200,8 @@ import { FirestoreGanttStorageServiceImpl } from '../../shared/storage/firestore
 // ---------------------------------------------------------------------------
 // Seeds
 
-const MODE_KEY = 'ganttapp-storage-mode';
 const SETTINGS_PATH = 'ganttapp_settings/u1';
-const NOT_LOADED =
-  'Cloud sync error: Your cloud data did not load, so changes are not being saved. Reload the page to try again.';
+const NOT_LOADED = /^Couldn't reach your account/;
 /** A complete settings document with no default values, so any rewrite shows. */
 const CLOUD_SETTINGS = {
   schemaVersion: 1,
@@ -311,11 +314,12 @@ const settingsDoc = () => fake.state.docs.get(SETTINGS_PATH);
 
 /** Reads the real hooks, so a test can see what the app holds in memory. */
 function Probe() {
-  const { data, loading, preparedBy } = useAppData();
+  const { data, loading, preparedBy, unreachable } = useAppData();
   const { mode } = useStorage();
   return (
     <section>
       <p data-testid="probe-state">{`${mode} ${loading ? 'loading' : 'ready'}`}</p>
+      {unreachable && <UnreachableBody />}
       <p data-testid="probe-prepared-by">{preparedBy}</p>
       <ul data-testid="probe-projects">{data.projects.map((p) => <li key={p.id}>{p.name}</li>)}</ul>
     </section>
@@ -334,7 +338,7 @@ function DirectSaveProbe() {
   const { data, updateData } = useAppData();
   const done = useRef(false);
   useEffect(() => {
-    if (storage.mode !== 'cloud' || done.current) return;
+    if (!(storage instanceof FirestoreGanttStorageServiceImpl) || done.current) return;
     done.current = true;
     const next: AppData = { ...data, projects: [...data.projects, { id: 'e10', name: 'Direct Plan' }] };
     queueMicrotask(() => {
@@ -348,6 +352,7 @@ function DirectSaveProbe() {
 
 let view: RenderResult | null = null;
 function renderApp(extra?: ReactNode) {
+  newPage();
   view = render(<FullWrapper><SettingsTab /><Probe />{extra}</FullWrapper>);
   return view;
 }
@@ -377,9 +382,7 @@ function watchText(pattern: RegExp) {
   return () => { check(); observer.disconnect(); return seen; };
 }
 
-const cloudRadio = () => screen.getByRole('radio', { name: /Cloud \(sync across devices\)/ }) as HTMLInputElement;
-const localRadio = () => screen.getByRole('radio', { name: /Local \(browser only\)/ }) as HTMLInputElement;
-const signedIn = () => screen.queryByText(/Signed in as/) !== null && probeState()?.endsWith('ready') === true;
+const signedOutAndReady = () => probeState() === 'local ready';
 
 function commitField(label: string, value: string) {
   const input = screen.getByLabelText(label);
@@ -392,32 +395,33 @@ const reloadModels = () => act(async () => {
   window.dispatchEvent(new CustomEvent('spert:models-changed', { detail: { claimed: [] } }));
 });
 
-/** Page load with the stored mode 'cloud': the mount restores the cloud service. */
+/** A page load that restores a session. */
 async function loadPageInCloudMode(extra?: ReactNode) {
-  localStorage.setItem(MODE_KEY, 'cloud');
+  signedInBefore();
   renderApp(extra);
   await waitUntil(() => loadsEnded() >= 1, 'the first cloud load');
 }
 
-/** Settings → Cloud radio, confirming the upload when local projects exist. */
-async function chooseCloud(beforeClick?: () => void) {
+/** A person signs in from a page showing this browser's projects. */
+async function signInHere(before?: () => void) {
+  fake.state.signedIn = false;
   renderApp();
-  await waitUntil(() => signedIn() && !cloudRadio().disabled, 'sign-in');
-  beforeClick?.();
-  fireEvent.click(cloudRadio());
-  const upload = screen.queryByRole('button', { name: 'Upload to Cloud' });
-  if (upload) fireEvent.click(upload);
+  await waitUntil(signedOutAndReady, 'this browser\'s projects');
+  before?.();
+  localStorage.setItem('spert_tos_accepted_version', TOS_VERSION);
+  await act(async () => { await signInWith('google'); });
   await waitUntil(() => loadsEnded() >= 1, 'the first cloud load');
 }
+const signOutHere = () => act(async () => { await signOutByChoice(); });
 
-describe('cloud loads that fail or are set aside, switches to Local, and controls', () => {
+describe('account loads that fail or are set aside, sign-outs, and controls', () => {
   beforeEach(() => {
     fake.state.epoch++;
     fake.state.docs.clear();
     fake.state.writes.length = 0;
     fake.state.signedIn = true;
     Object.assign(fake.config, {
-      readDelayMs: 5, commitDelayMs: 0, denySettingsRead: false, settingsReadsAllowed: 0, denyMissingProjectGet: true,
+      readDelayMs: 5, commitDelayMs: 0, denySettingsRead: false, denyMissingProjectGet: true,
       snapshots: 'never', failReads: 0, listenerDenialMs: 0,
     });
     events.length = 0;
@@ -440,17 +444,15 @@ describe('cloud loads that fail or are set aside, switches to Local, and control
   });
 
   describe('a cloud load that fails', () => {
-    // The switch skips p1 (already in the cloud) and uploads nothing to it.
     // The writes: fail only when both the context guard and the service guard
     // are removed. The message: fails when the service guard is removed.
-    it('on the Cloud radio, leaves the shared project untouched and says the cloud data did not load', async () => {
+    it('at a sign-in, leaves the shared project untouched and says the account could not be reached', async () => {
       seedSettings();
       seedProject('p1', 'Alpha', 0, SHARED);
       seedRelease('p1', 'r1', 'Kickoff', 0);
       seedLocal([{ id: 'p1', name: 'Alpha (this browser)' }], [localRelease('p1', 'r1', 'Kickoff')]);
       fake.config.denySettingsRead = true;
-      fake.config.settingsReadsAllowed = 1; // the upload's own read, so the load is what fails
-      await chooseCloud();
+      await signInHere();
       await wait(600);
 
       expect(loadResults()).toEqual(['failed']);
@@ -461,7 +463,7 @@ describe('cloud loads that fail or are set aside, switches to Local, and control
 
     // The writes: fail only when both the context guard and the service guard
     // are removed. The message: fails when the service guard is removed.
-    it('on page load, leaves the settings and says the cloud data did not load', async () => {
+    it('on page load, leaves the settings and says the account could not be reached', async () => {
       seedOneProject();
       fake.config.denySettingsRead = true;
       await loadPageInCloudMode();
@@ -473,46 +475,22 @@ describe('cloud loads that fail or are set aside, switches to Local, and control
     });
   });
 
-  describe('a cloud load set aside because it found no projects while some are on screen', () => {
-    // Another tab cleared this browser's store after this one loaded L1, so the
-    // switch uploads nothing and the cloud load (0 projects) is set aside.
-    // With both guards removed, the save queued when the load is set aside
-    // writes L1 as new, so the writes assertion fails: since v0.29.1 no listener
-    // opens on a project the baseline does not hold, so no denial prunes L1
-    // first. (Before v0.29.1 a listener on L1 was denied at 0 ms here, pruning
-    // L1, and only the settings assertion failed.)
-    // The writes: fail only when both the context guard and the service guard
-    // are removed. The message: fails when the service guard is removed, and not
-    // when only the context guard is (measured on v0.29.1: no listener opens on
-    // L1, so no permission error replaces it).
-    it('choosing Cloud writes nothing under the local id, leaves the settings, and says the cloud data did not load', async () => {
+  describe('an account load that finds no projects', () => {
+    // A sign-in empties the page before the account loads (v0.40.0), so an
+    // empty account is shown as one: until then the load was set aside, with
+    // this browser's L1 left on screen as if it were the account's.
+    it('at a sign-in is shown as it is: nothing is written under the local id, and the settings stay', async () => {
       seedSettings();
       seedLocal([{ id: 'L1', name: 'Local Plan' }], [localRelease('L1', 'l1r1', 'Local release')]);
-      await chooseCloud(() => localStorage.removeItem('ganttAppData'));
+      await signInHere();
       await wait(600);
 
       expect(loadResults()).toEqual(['0 projects']);
+      expect(shownProjects()).toEqual([]);
+      expect(screen.queryByText(NOT_LOADED)).toBeNull();
       expect(writesUnder('ganttapp_projects/L1')).toEqual([]);
       expect(settingsDoc()).toEqual(CLOUD_SETTINGS);
-      expect(screen.getByText(NOT_LOADED)).toBeInTheDocument();
-    });
-
-    // As above, with the server's denial of any listener on L1 arriving 400 ms
-    // after it opens — after the 200 ms save timer. Since v0.29.1 no listener
-    // opens on L1, so this test measures as the one above.
-    // The writes: fail only when both the context guard and the service guard
-    // are removed. The message: as above.
-    it('the same, when the server denies the listener on the local id only after the save timer', async () => {
-      seedSettings();
-      seedLocal([{ id: 'L1', name: 'Local Plan' }], [localRelease('L1', 'l1r1', 'Local release')]);
-      fake.config.listenerDenialMs = 400;
-      await chooseCloud(() => localStorage.removeItem('ganttAppData'));
-      await wait(800);
-
-      expect(loadResults()).toEqual(['0 projects']);
-      expect(writesUnder('ganttapp_projects/L1')).toEqual([]);
-      expect(settingsDoc()).toEqual(CLOUD_SETTINGS);
-      expect(screen.getByText(NOT_LOADED)).toBeInTheDocument();
+      expect(storedProjects()).toEqual(['L1']);
     });
 
     // p1 is deleted on another device after a good load; a background reload
@@ -561,7 +539,7 @@ describe('cloud loads that fail or are set aside, switches to Local, and control
     });
   });
 
-  describe('switching from Cloud to Local with no projects on screen', () => {
+  describe('signing out with no projects on screen', () => {
     // k1 stands in for a copy this browser kept earlier in the session.
     // Fails only when both the context guard and the reset are removed.
     it('keeps the copy this browser already holds, also after a reload', async () => {
@@ -569,14 +547,14 @@ describe('cloud loads that fail or are set aside, switches to Local, and control
       await loadPageInCloudMode();
       await wait(300);
       seedLocal([{ id: 'k1', name: 'Kept Plan' }]);
-      fireEvent.click(localRadio());
+      await signOutHere();
       await wait(200);
 
       expect(storedProjects()).toEqual(['k1']);
 
       view?.unmount();
       renderApp();
-      await waitUntil(() => probeState() === 'local ready', 'the local load after the reload');
+      await waitUntil(signedOutAndReady, 'the local load after the reload');
       expect(shownProjects()).toEqual(['Kept Plan']);
     });
 
@@ -587,7 +565,7 @@ describe('cloud loads that fail or are set aside, switches to Local, and control
       await loadPageInCloudMode();
       await wait(300);
       localStorage.removeItem('ganttAppData');
-      fireEvent.click(localRadio());
+      await signOutHere();
       await wait(200);
 
       expect(storedData().exportAttribution).toBeUndefined();
@@ -596,14 +574,13 @@ describe('cloud loads that fail or are set aside, switches to Local, and control
   });
 
   describe('listeners and direct saves before the first cloud load', () => {
-    // L1 has never been uploaded, so it gets a new id in the cloud and has no
-    // document under its local id. Fails when the context guard is removed.
-    it('choosing Cloud with a local project opens no listener before the cloud load, and shows no permission error', async () => {
+    // Fails when the context guard is removed.
+    it('signing in with a project in this browser opens no listener before the cloud load, and shows no permission error', async () => {
       seedSettings();
       seedLocal([{ id: 'L1', name: 'Local Plan' }], [localRelease('L1', 'l1r1', 'Local release')]);
       fake.config.snapshots = 'cache-first';
       const permissionErrorShown = watchText(/Cloud sync error: Permission denied/);
-      await chooseCloud();
+      await signInHere();
       await wait(400);
 
       expect(callsBeforeOwnLoad('subscribe')).toEqual([]);
@@ -624,9 +601,10 @@ describe('cloud loads that fail or are set aside, switches to Local, and control
   });
 
   describe('positive controls: these must pass before and after the fix', () => {
-    it('a first-time local user\'s edit is saved in this browser', async () => {
+    it('a first-time user\'s edit is saved in this browser', async () => {
+      fake.state.signedIn = false;
       renderApp();
-      await waitUntil(signedIn, 'the local load');
+      await waitUntil(signedOutAndReady, 'the local load');
       commitField('Name', 'Ann');
       await wait(50);
 
@@ -658,18 +636,6 @@ describe('cloud loads that fail or are set aside, switches to Local, and control
 
       expect(loadResults()).toEqual(['1 projects', 'failed']);
       expect(settingsDoc()?.exportAttribution).toEqual({ name: 'Ann', identifier: 'C1' });
-    });
-
-    it('signing out in local mode shows the sign-in buttons and keeps this browser\'s data', async () => {
-      seedLocal([{ id: 'L1', name: 'Local Plan' }]);
-      renderApp();
-      await waitUntil(signedIn, 'sign-in');
-      fireEvent.click(screen.getByRole('button', { name: 'Sign Out' }));
-      await waitUntil(() => screen.queryByRole('button', { name: 'Sign in with Google' }) !== null, 'the sign-in buttons');
-      await wait(50);
-
-      expect(storedProjects()).toEqual(['L1']);
-      expect(shownProjects()).toEqual(['Local Plan']);
     });
 
     it('a background reload after a good cloud load reads the cloud again, and the next edit is written', async () => {

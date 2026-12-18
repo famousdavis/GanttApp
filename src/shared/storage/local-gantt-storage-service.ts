@@ -8,53 +8,46 @@
 import type { GanttStorageService, StorageMode } from '../types/storage';
 import type { AppData } from '../types/app';
 import type { Snapshot } from '../types/snapshots';
-import { LocalStorageDriver } from './local-storage-driver';
+import { LocalStorageDriver, QUOTA_MESSAGE } from './local-storage-driver';
 import { validateLoadedData } from '../utils/storage';
 import { validateSnapshot } from '../utils/snapshots';
-import { withoutProjectPrefs } from '../utils/projectPrefs';
 import { MAX_SNAPSHOTS_TOTAL, MAX_SNAPSHOTS_PER_PROJECT } from './snapshot-limits';
 
 const APP_DATA_KEY = 'ganttAppData';
 const SNAPSHOTS_KEY = 'ganttAppSnapshots';
 
-/**
- * Clear only project data and snapshots from localStorage.
- * Preserves: ganttapp-storage-mode, gantt-theme, ganttapp-workspace-id
- * — user preferences, not project data.
- *
- * v16.6: no longer preserves 'ganttapp-has-uploaded-to-cloud' (removed
- * from the app entirely as a dead write; the v16.6 sign-out cleanup
- * actively removes it as a one-time migration for existing users).
- */
-export function clearLocalProjectData(): void {
-  localStorage.removeItem(APP_DATA_KEY);
-  localStorage.removeItem(SNAPSHOTS_KEY);
-}
-
-/**
- * Remove projects' copies from this browser once they are in the cloud: each
- * project with its releases and its snapshots. When no project is left, the
- * local project data goes entirely, settings included, as clearLocalProjectData
- * does; the switch to the cloud has already uploaded those settings.
- */
-export async function removeLocalProjectCopies(projectIds: string[]): Promise<void> {
-  const remove = new Set(projectIds);
-  const local = new LocalGanttStorageService();
-  const data = await local.loadAppData();
-  if (!data || !data.projects.some(p => remove.has(p.id))) return;
-
-  const projects = data.projects.filter(p => !remove.has(p.id));
-  if (projects.length === 0) {
-    clearLocalProjectData();
-    return;
+const isReadable = (key: string, raw: string): boolean => {
+  try {
+    const value = JSON.parse(raw);
+    if (key === SNAPSHOTS_KEY) return Array.isArray(value);
+    return !!value && Array.isArray(value.projects) && Array.isArray(value.releases);
+  } catch {
+    return false;
   }
-  await local.saveAppData(withoutProjectPrefs(
-    { ...data, projects, releases: data.releases.filter(r => !remove.has(r.projectId)) },
-    projectIds,
-  ));
-  const snapshots = await local.loadSnapshots();
-  const kept = snapshots.filter(s => !remove.has(s.projectId));
-  if (kept.length !== snapshots.length) await local.saveSnapshots(kept);
+};
+
+/**
+ * Before a write over a value this release cannot read: its exact bytes are set aside (v0.40.0). Until then the first
+ * save of a visit replaced them with an empty workspace. They are never shown. Throws when there is no room for the
+ * copy, and then the write does not happen either.
+ */
+function setAsideUnreadable(key: string): void {
+  const raw = localStorage.getItem(key);
+  if (raw === null || isReadable(key, raw)) return;
+  const prefix = `ganttapp_acct:unreadable:${key}:`;
+  for (let i = 0; i < localStorage.length; i++) {
+    const other = localStorage.key(i);
+    if (other !== null && other.indexOf(prefix) === 0 && localStorage.getItem(other) === raw) return;
+  }
+  const copy = prefix + Date.now();
+  let held = false;
+  try {
+    localStorage.setItem(copy, raw);
+    held = localStorage.getItem(copy) === raw;
+  } catch {
+    // refused: below
+  }
+  if (!held) throw new Error(QUOTA_MESSAGE);
 }
 
 export class LocalGanttStorageService implements GanttStorageService {
@@ -71,12 +64,8 @@ export class LocalGanttStorageService implements GanttStorageService {
     return validateLoadedData(raw);
   }
 
-  // A local load has no side effects to avoid, so a read is a load.
-  async readAppData(): Promise<AppData | null> {
-    return this.loadAppData();
-  }
-
   async saveAppData(data: AppData): Promise<void> {
+    setAsideUnreadable(APP_DATA_KEY);
     await this.driver.save(APP_DATA_KEY, data);
   }
 
@@ -101,7 +90,13 @@ export class LocalGanttStorageService implements GanttStorageService {
   }
 
   async saveSnapshots(snapshots: Snapshot[]): Promise<void> {
+    setAsideUnreadable(SNAPSHOTS_KEY);
     await this.driver.save(SNAPSHOTS_KEY, snapshots);
+  }
+
+  async changeSnapshots(add: Snapshot[], remove: Snapshot[] = []): Promise<void> {
+    const out = new Set([...add, ...remove].map(s => s.id));
+    await this.saveSnapshots([...(await this.loadSnapshots()).filter(s => !out.has(s.id)), ...add]);
   }
 
   async addSnapshot(snapshot: Snapshot): Promise<Snapshot[] | null> {

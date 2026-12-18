@@ -4,7 +4,9 @@
 
 // Projects Tab: the toolbar, the grid of project tiles, and the project dialog
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useAccountState } from '../account/lib/phase';
+import { idsWithState } from '../account/lib/records';
 import type { ChangeEvent } from 'react';
 import { useProjects } from './useProjects';
 import { ShareDialog } from './ShareDialog';
@@ -44,6 +46,7 @@ interface ProjectsTabProps {
   onProjectDragOver: (e: React.DragEvent, id: string, shownIds: string[]) => void;
   onProjectDragEnd: () => void;
   onReplaceSnapshots: (snapshots: Snapshot[]) => Promise<void>;
+  onChangeSnapshots: (add: Snapshot[], remove: Snapshot[]) => Promise<void>;
   /** Told what Load Sample added, after it has opened the Gantt Chart tab. */
   onSampleLoaded?: (message: string) => void;
   /** Says something after this tab has gone: its own status region goes with it. */
@@ -141,10 +144,15 @@ export function ProjectsTab({
   onProjectDragOver,
   onProjectDragEnd,
   onReplaceSnapshots,
+  onChangeSnapshots,
   onSampleLoaded,
   onAnnounce,
 }: ProjectsTabProps) {
-  const { data, updateData, globalWorkDays, loading: appDataLoading } = useAppData();
+  const { data, updateData, globalWorkDays, loading, reloading, beginImport } = useAppData();
+  const { moveRunning } = useAccountState();
+  // An import must not judge the workspace while the account is being read, under the open page or not, or while a move
+  // is writing to it.
+  const appDataLoading = loading || reloading || moveRunning;
   const { colors, resolvedTheme } = useTheme();
   const { user } = useAuth();
   const { storage } = useStorage();
@@ -168,6 +176,8 @@ export function ProjectsTab({
   const [showArchived, setShowArchived] = useState(false);
   const [colorPopoverFor, setColorPopoverFor] = useState<string | null>(null);
   const isCloudMode = storage.mode === 'cloud';
+  // Read once per place shown: a copy is kept only while signed in, and seen only signed out.
+  const keptCopies = useMemo(() => (isCloudMode ? new Set<string>() : idsWithState('kept')), [isCloudMode]);
   const isOwner = (project: Project) => Boolean(user && project.owner === user.uid);
   // v0.38.3 (A-01): Leave is offered on a cloud project whose `owner` field is
   // not this user. By the owner FIELD, never a role: a member given the role
@@ -226,8 +236,7 @@ export function ProjectsTab({
   const handleExport = async () => {
     const allSnapshots = await storage.loadSnapshots();
     exportDataUtil(data, allSnapshots, {
-      storageMode: storage.mode,
-      uid: user?.uid,
+      account: storage.mode === 'cloud',
     });
   };
 
@@ -254,6 +263,8 @@ export function ProjectsTab({
     storage,
     updateData,
     onReplaceSnapshots,
+    onChangeSnapshots,
+    beginImport,
     selectedProjectId,
     setSelectedProjectId,
     appDataLoading,
@@ -404,7 +415,7 @@ export function ProjectsTab({
         toolbar={
           <ProjectsToolbar
             hasProjects={data.projects.length > 0}
-            applying={applying}
+            applying={applying || appDataLoading}
             newProjectRef={newProjectRef}
             onExportAll={handleExport}
             onImport={handleImport}
@@ -440,6 +451,7 @@ export function ProjectsTab({
           decisions={importPreview.decisions}
           mode={importPreview.mode}
           applying={applying}
+          waiting={appDataLoading}
           idPrefix={importIdPrefix}
           colors={tabColors}
           noteColor={palette.note}
@@ -498,6 +510,7 @@ export function ProjectsTab({
               canDelete={!isCloudMode || isOwner(project)}
               canShare={isCloudMode && isOwner(project)}
               canLeave={canLeave(project)}
+              kept={keptCopies.has(project.id)}
               onLeave={() => setLeaveConfirmProjectId(project.id)}
               dragging={draggedProjectId === project.id}
               onOpen={() => openProject(project)}
@@ -615,6 +628,7 @@ export function ProjectsTab({
             {
               label: 'Replace',
               variant: 'danger',
+              disabled: appDataLoading,
               onClick: handleConfirmReplaceAll,
             },
           ]}

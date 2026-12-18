@@ -5,32 +5,18 @@
 // LocalStorageWarningToggle — checkbox controlling the local-storage warning
 // banner suppression. Reads/writes the same `ganttapp-suppress-local-warning`
 // key that LocalStorageWarningBanner reads, so toggle and banner stay in sync.
-//
-// Extracted from SettingsTab in v17.0 so the new CloudStorageModal can reuse
-// it without duplicating the warnOnLocal state + handler.
+// A setting of this browser, so it shows signed in and signed out (v0.40.0).
 
 import { useState } from 'react';
-import { useStorage } from '../../context/StorageContext';
 import type { ThemeColors } from '../utils/theme';
 
 const SUPPRESS_KEY = 'ganttapp-suppress-local-warning';
 
 interface LocalStorageWarningToggleProps {
   colors: ThemeColors;
-  /**
-   * When true, the toggle renders regardless of storage mode (used by the
-   * always-visible CloudStorageModal). When false (default; SettingsTab), the
-   * toggle only renders in local mode.
-   */
-  alwaysVisible?: boolean;
 }
 
-export function LocalStorageWarningToggle({
-  colors,
-  alwaysVisible = false,
-}: LocalStorageWarningToggleProps) {
-  const { mode } = useStorage();
-
+export function LocalStorageWarningToggle({ colors }: LocalStorageWarningToggleProps) {
   const [warnOnLocal, setWarnOnLocal] = useState(() => {
     if (typeof window === 'undefined') return true;
     return localStorage.getItem(SUPPRESS_KEY) !== 'true';
@@ -42,10 +28,6 @@ export function LocalStorageWarningToggle({
       localStorage.setItem(SUPPRESS_KEY, checked ? 'false' : 'true');
     }
   };
-
-  if (!alwaysVisible && mode !== 'local') {
-    return null;
-  }
 
   return (
     <section style={{ marginBottom: '2rem' }}>

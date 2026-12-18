@@ -3,26 +3,26 @@
 // See LICENSE file in the project root for full license text.
 
 // LocalStorageWarningBanner — amber caution banner shown on every app load
-// when storage mode is 'local' and the user hasn't suppressed it via Settings.
+// that settles signed out (never while a session is being restored) when the user hasn't suppressed it via Settings.
 // Session-only dismiss via "Got it"; permanent suppression via Settings > Notifications.
 // The frame's caution notice (FRAME26, v0.34.0): `.sf-notice--caution` sets its ground, border and text colours, and
 // `.sf-notice-dismiss` draws "Got it". No inline style: an inline value would beat the frame's.
 
 import { useState, useEffect } from 'react';
-import { useStorage } from '../../context/StorageContext';
+import { useAuth } from '../../context/AuthContext';
 
 const SUPPRESS_KEY = 'ganttapp-suppress-local-warning';
 
 export function LocalStorageWarningBanner() {
-  const { mode } = useStorage();
+  const { status } = useAuth();
   const [visible, setVisible] = useState(false);
 
   // SSR hydration + mode-dependent: must start false (matching server render), then evaluate
-  // on client. Can't use a lazy initializer because this re-evaluates when mode changes.
+  // on client. Can't use a lazy initializer because this re-evaluates when the session does.
   useEffect(() => {
-    const shouldShow = mode === 'local' && localStorage.getItem(SUPPRESS_KEY) !== 'true';
+    const shouldShow = status === 'signedOut' && localStorage.getItem(SUPPRESS_KEY) !== 'true';
     setVisible(shouldShow); // eslint-disable-line react-hooks/set-state-in-effect -- SSR hydration: must match server (false), then set on client
-  }, [mode]);
+  }, [status]);
 
   const handleDismiss = () => {
     setVisible(false);

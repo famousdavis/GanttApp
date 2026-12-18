@@ -305,6 +305,7 @@ vi.mock('../../../lib/firebase', () => ({
   auth: { currentUser: { uid: 'u1' } },
   db: {},
   isFirebaseAvailable: true,
+  replaceFirestore: async () => {},
   getSendInvitationEmail: () => null,
   getClaimPendingInvitations: () => null,
   getRevokeInvite: () => null,
@@ -312,15 +313,14 @@ vi.mock('../../../lib/firebase', () => ({
 }));
 
 import { FullWrapper } from '../../../test/FullWrapper';
-import { SettingsTab } from '../../settings/SettingsTab';
+import { newPage, signedInBefore } from '../../../test/account/newPage';
+import { signOutByChoice } from '../../account/lib/controller';
 import { ProjectsTab } from '../ProjectsTab';
 import { useAppData } from '../../../context/AppDataContext';
 import { useSnapshots } from '../../chart/useSnapshots';
 import { FirestoreGanttStorageServiceImpl } from '../../../shared/storage/firestore-gantt-storage-service';
-import { TOS_VERSION } from '../../../lib/version';
 import type { AppData } from '../../../shared/types/app';
 
-const MODE_KEY = 'ganttapp-storage-mode';
 const STAMP = '2026-01-01T00:00:00.000Z';
 const NOT_IMPORTED =
   'Nothing was imported, because your saved snapshots could not be loaded from the cloud. Please try again.';
@@ -393,7 +393,7 @@ function trackServices() {
   });
 }
 
-// ---- The app: the Settings and Projects tabs, and a probe for the data on screen
+// ---- The app: the Projects tab, and a probe for the data on screen
 
 const probe: { current: AppData | null } = { current: null };
 
@@ -409,7 +409,6 @@ function App() {
   const snapshots = useSnapshots(selected);
   return (
     <>
-      <SettingsTab />
       <ProjectsTab
         selectedProjectId={selected}
         setSelectedProjectId={setSelected}
@@ -419,6 +418,7 @@ function App() {
         onProjectDragOver={() => {}}
         onProjectDragEnd={() => {}}
         onReplaceSnapshots={snapshots.replaceAllSnapshots}
+        onChangeSnapshots={snapshots.changeSnapshots}
       />
       <Probe />
     </>
@@ -477,7 +477,8 @@ const renderApp = () => render(<FullWrapper><App /></FullWrapper>);
 
 /** A cloud session whose load succeeds, quiet: listeners open, their first snapshots in, the echo save settled. */
 async function openCloud() {
-  localStorage.setItem(MODE_KEY, 'cloud');
+  signedInBefore();
+  newPage();
   renderApp();
   await waitFor(() => expect(loads.some((ok) => ok)).toBe(true), { timeout: 5000 });
   await wait(400);
@@ -486,7 +487,8 @@ async function openCloud() {
 /** A cloud session whose first load fails (its settings read is refused, every time), so nothing can be saved. */
 async function openNeverLoaded() {
   fake.config.onRead = (path) => { if (path === 'ganttapp_settings/u1') throw fake.unavailable(); };
-  localStorage.setItem(MODE_KEY, 'cloud');
+  signedInBefore();
+  newPage();
   renderApp();
   await waitFor(() => expect(loads).toContain(false), { timeout: 5000 });
   await wait(300);
@@ -544,7 +546,6 @@ beforeEach(() => {
   loads.length = 0;
   probe.current = null;
   localStorage.clear();
-  localStorage.setItem('spert_tos_accepted_version', TOS_VERSION);
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
@@ -653,7 +654,7 @@ describe('a cloud merge import during which the user signs out', () => {
     // While the snapshot load reads, sign out: that disposes the cloud service and swaps in a local one.
     // The signed-in user does not change in this fake, as in the moment before the SDK clears it.
     await waitFor(() => expect(readsSince(start.reads)).toContain('ganttapp_projects server 3'));
-    fireEvent.click(screen.getByRole('button', { name: 'Sign Out' }));
+    await act(async () => { await signOutByChoice(); });
     const atSignOut = fake.state.reads.length;
     await waitFor(() => expect(importBanner()).not.toBeNull());
     await wait(500);

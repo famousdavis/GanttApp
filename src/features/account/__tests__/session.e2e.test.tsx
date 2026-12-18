@@ -33,6 +33,7 @@ import { closeResult, getAccountState, moveTicked } from '../lib/phase';
 import { getSession } from '../lib/sessionStore';
 import { accountService } from '../lib/storageHolder';
 import { heldFor } from '../lib/holds';
+import { hasUnsent } from '../../../test/account/unsent';
 
 beforeEach(seed);
 afterEach(cleanup);
@@ -368,7 +369,7 @@ describe('a project deleted elsewhere (E7)', () => {
     await settle(300);
     expect(names()).toEqual(['Held for the other']);
     expect(cloud.names('ann')).toEqual(['Held for the other']);
-    expect(accountService()!.hasUnsent()).toBe(false);
+    expect(hasUnsent(accountService()!)).toBe(false);
   });
 });
 

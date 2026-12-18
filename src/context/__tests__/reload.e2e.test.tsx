@@ -31,6 +31,7 @@ import {
 } from '../../shared/storage/firestore-gantt-storage-service';
 import { useBufferedField } from '../../shared/hooks/useBufferedField';
 import type { AppData } from '../../shared/types/app';
+import { hasUnsent } from '../../test/account/unsent';
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -81,7 +82,7 @@ const until = async (ready: () => boolean, ms = 10_000) => {
   while (!ready() && Date.now() < end) await wait(20);
   expect(ready()).toBe(true);
 };
-const untilSaved = () => until(() => !service().hasUnsent());
+const untilSaved = () => until(() => !hasUnsent(service()));
 const service = () => holder.service as FirestoreGanttStorageServiceImpl;
 const shown = () => page.now.data.projects.map((p) => `${p.id}:${p.name}`).sort();
 const showsS = () => shown().includes('S:Shared plan') && !page.now.reloading;
@@ -235,10 +236,10 @@ describe('changes made while a reload reads', () => {
     const lists = env.holdLists();
     await acceptS();
     await until(lists.seen);
-    expect(service().hasUnsent()).toBe(false);
+    expect(hasUnsent(service())).toBe(false);
     await act(async () => { pageData()!.commitFocusedField(); });
     await wait(20);
-    expect(service().hasUnsent()).toBe(true);
+    expect(hasUnsent(service())).toBe(true);
     expect(service().unsentChanges().projects.map((p) => p.project.name)).toEqual(['Alpha at sign-out']);
     await act(async () => { await service().flush(5_000); });
     expect(await env.nameOf('A')).toBe('Alpha at sign-out');
@@ -587,6 +588,17 @@ describe('a read that fails', () => {
     await until(showsS, 30_000);
     await untilSaved(); // a rename made while the read was still waiting is sent after it
     expect(await env.nameOf('A')).toBe('Alpha back');
+  });
+
+  it('is tried again when another person\'s change arrives from the server', async () => {
+    await mount();
+    env.setOnline(false);
+    await env.share();
+    await claim();
+    await wait(3_000);
+    env.setOnline(true); // no `online` event, and no save
+    await env.renameElsewhere('A', 'Alpha elsewhere');
+    await until(showsS, 30_000);
   });
 
   it('that finds no projects while some are on the page changes nothing, and does not stop the next reload (R-G12)', async () => {

@@ -446,13 +446,15 @@ describe('a sign-in that cannot be checked', () => {
     await wait(8_000);
     vi.useRealTimers();
     await click(button(CONTINUE_WITHOUT_SIGNING_IN));
+    expect(text()).toContain('Loading...'); // auth has not answered
+    await report('ann'); // its answer: the stored session, which the click keeps out
     await settle(20);
     expect(getSession()).toMatchObject({ status: 'signedOut', notice: null });
     expect(names()).toEqual(['Browser one', 'Browser two']);
     expect(cloud.auth.currentUser).toBeNull();
     expect(sessionStorage.getItem(INVITE)).toBe('tok-3');
-    // Inverted in fix round 1 (L-2). Auth had answered before the click was handled, and the restore's own report with
-    // it: the SDK tells its listeners before `authStateReady()` resolves. A report after that is a sign-in made since,
+    // Inverted in fix round 1 (L-2), and run since 1b against a fake whose authStateReady() waits for auth's first
+    // answer, as the SDK's does. That answer is the restore's, handled above; a report after it is a sign-in made since,
     // here or in another tab, and a signed-out page follows it. Pinned until then as "an answer that comes later still".
     await report('ann');
     expect(getSession()).toMatchObject({ status: 'signedIn', user: { uid: 'ann' } });
@@ -524,6 +526,62 @@ describe('what a session leaves in this browser', () => {
     // The check can fail: an id of the account's in any value is found.
     localStorage.setItem('ganttapp-planted', '{"last":"a1"}');
     expect(traces()).toEqual(['ganttapp-planted']);
+  });
+
+  // Fix round 1b (P4): T3 at every kind of ending, and at a cold boot that settles signed out. Each ends with the same
+  // positive control as the test above: the enumerator finds an id of the account's planted in any value.
+  const planted = () => {
+    localStorage.setItem('ganttapp-planted', '{"last":"a1"}');
+    expect(traces()).toEqual(['ganttapp-planted']);
+  };
+  async function shownAndEdited() {
+    cloud.docs.set('ganttapp_settings/ann', { preparedBy: 'Account Setting', schemaVersion: 1 });
+    cloud.docs.set('users/ann', { tosVersion: TOS_VERSION });
+    await restoreAs('ann');
+    expect(live.page.preparedBy).toBe('Account Setting');
+    await rename('a1', 'Account one, renamed');
+    await settle(300);
+    expect(cloud.names('ann')).toEqual(['Account one, renamed']);
+  }
+
+  it('nothing of the account after a sign-out elsewhere (T3)', async () => {
+    await shownAndEdited();
+    await report(null);
+    expect(getSession().status).toBe('signedOut');
+    expect(traces()).toEqual([]);
+    planted();
+  });
+
+  it('nothing of the first account after a change of person (T3)', async () => {
+    await shownAndEdited();
+    cloud.docs.set('users/bob', { tosVersion: TOS_VERSION });
+    await report('bob');
+    await settle(100);
+    expect(getSession().user?.uid).toBe('bob');
+    expect(traces()).toEqual([]);
+    planted();
+  });
+
+  it('nothing of the account after a sign-out for the Terms (T3)', async () => {
+    cloud.docs.set('ganttapp_settings/ann', { preparedBy: 'Account Setting', schemaVersion: 1 });
+    cloud.docs.set('users/ann', { tosVersion: 'older' });
+    localStorage.setItem(HINT, '1');
+    cloud.auth.currentUser = fakeUser('ann');
+    await openPage(Home);
+    await settle(100);
+    expect(getSession()).toMatchObject({ status: 'signedOut', notice: { kind: 'terms' } });
+    expect(traces()).toEqual([]);
+    planted();
+  });
+
+  it('nothing of the account after a cold boot that settles signed out (T3)', async () => {
+    signedInBefore();
+    cloud.auth.currentUser = null;
+    await openPage(Home);
+    await settle(50);
+    expect(getSession().status).toBe('signedOut');
+    expect(traces()).toEqual([]);
+    planted();
   });
 
   it.each(['by choice', 'elsewhere'])('a project another tab saved here meanwhile stays, and is shown after a sign-out (%s)', async (how) => {

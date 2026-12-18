@@ -59,6 +59,12 @@ export const env = {
     cloud.seedProject(id, name, owner, 2, releases.map((r) => ({ id: r, name: r })), members);
   },
   async remove(id: string): Promise<void> { cloud.docs.delete(`ganttapp_projects/${id}`); },
+  /** Someone else renames a project of ann's; its listener here hears of it from the server. */
+  async renameElsewhere(id: string, name: string): Promise<void> {
+    const path = `ganttapp_projects/${id}`;
+    cloud.docs.set(path, { ...cloud.data(path), name });
+    cloud.deliverFromServer([path, `${path}/releases/r1`]); // whichever of the project's documents a listener is on
+  },
   async setSetting(field: string, value: unknown): Promise<void> {
     cloud.docs.set('ganttapp_settings/ann', { ...cloud.data('ganttapp_settings/ann'), [field]: value });
   },

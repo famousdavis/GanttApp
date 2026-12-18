@@ -29,9 +29,10 @@ import { useAuth } from '../../context/AuthContext';
 import { useAppData } from '../../context/AppDataContext';
 import { useTheme } from '../../context/ThemeContext';
 import { Segments } from '../../features/account/components/Segments';
-import { SignInChoices, TermsDialog, useSignIn } from '../../features/account/components/SignIn';
+import { SignInChoices, SignInError, TermsDialog, useSignIn } from '../../features/account/components/SignIn';
+import { useSession } from '../../features/account/lib/sessionStore';
 import { GA_WORDS, claimRefusedText, claimWaitingText } from '../../features/account/lib/words';
-import { invitationSignedOutText } from '../../lib/spert-account';
+import { SETUP_FAILED, invitationSignedOutText } from '../../lib/spert-account';
 import { useInvitationLanding, type InvitationBannerState } from '../hooks/useInvitationLanding';
 import { INVITATIONS_ENABLED } from '../../lib/feature-flags';
 import {
@@ -71,6 +72,7 @@ export function InvitationBanner() {
   const { user } = useAuth();
   const { colors } = useTheme();
   const signIn = useSignIn();
+  const { setupFailed } = useSession();
 
   if (!INVITATIONS_ENABLED || bannerState === 'idle') return null;
 
@@ -122,7 +124,11 @@ export function InvitationBanner() {
       {/* The slot stays in every state, so the notice below is never remounted. */}
       <TermsDialog signIn={signIn} />
       <div role="status" className={`sf-notice ${VARIANT[shown]}`} data-invitation-state={shown}>
-        <div style={{ flex: 1 }}>{contentByShown[shown]()}</div>
+        <div style={{ flex: 1 }}>
+          {contentByShown[shown]()}
+          {/* §6.3: a sign-in started here says so here when its acceptance record could not be written. */}
+          {user && <SignInError failure={setupFailed ? { code: SETUP_FAILED, provider: 'google' } : null} />}
+        </div>
         <button
           type="button"
           onClick={dismiss}

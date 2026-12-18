@@ -11,6 +11,7 @@
 //   - a terminated instance refuses every call, its writes never settle, and a read in flight on it rejects `aborted`;
 //   - a commit sent with no answer (`holdCommits`, a stalled line) keeps the instance's `terminate()` from settling;
 //   - signOut reports `null` to the listeners BEFORE it resolves, once;
+//   - authStateReady() resolves only once auth has answered: after its first report to the listeners, as the SDK's does;
 //   - onSnapshot takes the optional options argument. A listener is NOT cut off when the document its rules read
 //     changes (the emulator does not either, production does): `refuseListeners` does it.
 
@@ -47,7 +48,9 @@ export function createFakeCloud() {
     holdCommits: false,
   };
   let instance: Instance = { ended: false, unanswered: false };
-  const auth = { currentUser: null as FakeUser | null, authStateReady: async () => {} };
+  let answered: () => void = () => {};
+  let ready = new Promise<void>((r) => { answered = r; });
+  const auth = { currentUser: null as FakeUser | null, authStateReady: () => ready };
   const authListeners = new Set<(u: FakeUser | null) => void>();
   let nextUser: FakeUser | null = null;
   let popupFails: string | null = null;
@@ -197,6 +200,7 @@ export function createFakeCloud() {
   const report = (u: FakeUser | null) => {
     auth.currentUser = u;
     authListeners.forEach((l) => l(u));
+    answered();
   };
   const firebaseAuth = {
     GoogleAuthProvider: Provider,
@@ -236,6 +240,8 @@ export function createFakeCloud() {
       writes.length = 0;
       reads.length = 0;
       auth.currentUser = null;
+      ready = new Promise<void>((r) => { answered = r; });
+      auth.authStateReady = () => ready;
       instance.unanswered = false;
       authListeners.clear();
       providers.length = 0;
@@ -246,6 +252,8 @@ export function createFakeCloud() {
     nextUser: (u: FakeUser | null) => { nextUser = u; popupFails = null; },
     failPopup: (code: string) => { popupFails = code; },
     report,
+    /** A write made elsewhere, already in `docs`, reaches this page's listeners from the server, as the SDK delivers it. */
+    deliverFromServer: (paths: string[]) => deliver(paths),
     /** What production does when a project is deleted or the person removed: its listener is refused. */
     refuseListeners: (projectId: string) => {
       Array.from(listeners).filter((l) => projectOf(l.path) === projectId).forEach((l) => {

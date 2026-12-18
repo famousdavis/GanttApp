@@ -213,9 +213,7 @@ export interface CloudGanttStorageService extends GanttStorageService {
   whenSettled?(onRefused?: (refused: boolean) => void): Promise<boolean>;
   /** Sends what is queued and waits for every save in flight, for at most `boundMs`. */
   flush(boundMs: number): Promise<void>;
-  /** Whether anything the page holds has not reached the account. */
-  hasUnsent(): boolean;
-  /** What that is: whole projects, and whether anything else (settings, a deletion, an order) is unsent. */
+  /** What the page holds that has not reached the account: whole projects, and whether anything else (settings, a deletion, an order) is unsent. */
   unsentChanges(): UnsentChanges;
   /** What the page shows while a reload reads: sent at a close or a flush. Null when the hold ends. */
   stageHeld(data: AppData | null): void;
@@ -839,10 +837,6 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     const waiters = Array.from(this.settleWaiters);
     this.settleWaiters.clear();
     waiters.forEach(wake => wake());
-  }
-
-  hasUnsent(): boolean {
-    return this.newestData() !== null || this.snapshotWrites.size > 0;
   }
 
   /** The page's data as it was last given here and not answered: staged, queued, or in flight. Null when there is none. */

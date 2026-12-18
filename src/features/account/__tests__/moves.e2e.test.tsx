@@ -669,3 +669,97 @@ describe('a browser with no room', () => {
     spy.mockRestore();
   });
 });
+
+// Fix round 1b (P2): rules of the move that the proof review could remove with no test failing. Each names its row.
+describe('rules of the move, each held (round 1b)', () => {
+  const unsent = (name = 'Held') => ({ project: { id: 'a1', name, owner: 'ann' }, releases: [release('x1', 'a1')], shared: false });
+  /** Holds reads of `path` until the function returned is called. */
+  function holdReads(path: RegExp) {
+    let go: () => void = () => {};
+    const until = new Promise<void>((r) => { go = r; });
+    cloud.ctl.beforeRead = (p) => (path.test(p) ? until : undefined);
+    return () => { cloud.ctl.beforeRead = null; go(); };
+  }
+
+  it('G16b: a hold moved, then gone from the account before Close, stays here: it is the only copy', async () => {
+    setBrowser({ projects: [], releases: [] });
+    const key = hold('ann', unsent())!;
+    await signedIn();
+    await run(() => moveTicked('ann', [key]));
+    cloud.docs.delete(moved());
+    await run(() => closeResult('ann', false));
+    expect(heldFor('ann').map((h) => h.held.name)).toEqual(['Held']);
+  });
+
+  it('S12 (H3): a move waits at most 10 s for a save that gets no answer, then says the account cannot be reached', async () => {
+    await signedIn();
+    cloud.ctl.holdCommits = true;
+    await rename('a1', 'Never answered');
+    await settle(250);
+    await act(async () => { void moveTicked('ann', ['b1']); });
+    await settle(11_000);
+    expect(result()?.failed).toEqual([{ name: 'Browser one', reason: REASON_UNREACHABLE }]);
+    expect(movedPaths()).toEqual([]);
+  });
+
+  it('S14 (1f): a move asked for while a reload reads begins only once the read is done', async () => {
+    await signedIn();
+    const release_ = holdReads(/^ganttapp_projects$/); // the reload's list: the move itself reads only the settings
+    await act(async () => { window.dispatchEvent(new CustomEvent('spert:models-changed', { detail: {} })); });
+    await settle(10);
+    expect(live.page.reloading).toBe(true);
+    const { batches } = watchBatches();
+    let done = false;
+    await act(async () => { void moveTicked('ann', ['b1']).then(() => { done = true; }); });
+    await settle(200);
+    expect(batches).toEqual([]);
+    await act(async () => { release_(); });
+    for (let i = 0; i < 100 && !done; i++) await settle(10);
+    expect(result()!.moved).toEqual(['Browser one']);
+  });
+
+  it('S18 (G8): the console names a snapshot that could not be read as it was sent', async () => {
+    setBrowser({ projects: [{ id: 'b1', name: 'Browser one' }], releases: [release('r1', 'b1')] });
+    localStorage.setItem('ganttAppSnapshots', JSON.stringify([
+      { id: 's1', projectId: 'b1', name: 'Snap', timestamp: '2026-01-02T00:00:00.000Z', releases: [release('r1', 'b1')] },
+    ]));
+    await signedIn();
+    watchBatches(2); // the project is written, its releases are not
+    await run(() => moveTicked('ann', ['b1']));
+    const snaps = JSON.parse(localStorage.getItem('ganttAppSnapshots')!);
+    snaps[0].name = 'Renamed here';
+    localStorage.setItem('ganttAppSnapshots', JSON.stringify(snaps));
+    watchBatches();
+    await nextVisit();
+    const said = vi.mocked(console.error).mock.calls.map((c) => c.join(' '));
+    expect(said.some((line) => /not moved/.test(line) && line.includes('s1'))).toBe(true);
+  });
+
+  it('S23 (P5): a kept record whose copy is gone from this browser is forgotten', async () => {
+    await signedIn();
+    await run(() => moveTicked('ann', ['b1']));
+    await run(() => closeResult('ann', true));
+    expect(readRecord('ann', 'b1')?.state).toBe('kept');
+    setBrowser({ ...BROWSER, projects: [BROWSER.projects[1]], releases: [BROWSER.releases[1]] }); // deleted here since
+    await nextVisit();
+    expect(readRecord('ann', 'b1')).toBeNull();
+  });
+
+  it('S34 (7.5): a project here is known only by a row this person owns, not by someone else\'s equal one', async () => {
+    cloud.seedProject('s9', 'Browser one', 'bob', 1, [{ id: 'r1', name: 'r1' }], { ann: 'editor' });
+    await signedIn();
+    expect(names()).toContain('Browser one');
+    // Offered as its own, not marked "May already be in your account": bob's equal row is not this person's.
+    expect(getAccountState().candidates.filter((c) => c.name === 'Browser one')).toMatchObject([{ maybe: false }]);
+  });
+
+  it('C25b (K5): a move\'s record names no owner', async () => {
+    setBrowser({ ...BROWSER, projects: [{ id: 'b1', name: 'Browser one', owner: 'bob' }, BROWSER.projects[1]] });
+    await signedIn();
+    watchBatches(2);
+    await run(() => moveTicked('ann', ['b1']));
+    const record = readRecord('ann', 'b1')!;
+    expect(record.state).toBe('pending');
+    expect(JSON.stringify(record)).not.toContain('bob');
+  });
+});

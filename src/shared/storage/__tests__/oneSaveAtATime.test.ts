@@ -18,6 +18,7 @@ vi.mock('../../../lib/firebase', async () => {
 import { cloud, fakeUser } from '../../../test/account/fakeCloud';
 import { FirestoreGanttStorageServiceImpl } from '../firestore-gantt-storage-service';
 import type { AppData } from '../../types/app';
+import { hasUnsent } from '../../../test/account/unsent';
 
 const wait = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
 const A = 'ganttapp_projects/a1';
@@ -75,11 +76,11 @@ describe('two edits, the first one slow', () => {
     await rename('Two');
     await wait(SAVED);
     expect(name()).toBe('Alpha'); // the second is queued, not beside the first
-    expect(service.hasUnsent()).toBe(true);
+    expect(hasUnsent(service)).toBe(true);
     first.open();
     await wait(20);
     expect(name()).toBe('Two');
-    expect(service.hasUnsent()).toBe(false);
+    expect(hasUnsent(service)).toBe(false);
   });
 
   it('never puts a failed save back over a newer one', async () => {
@@ -91,7 +92,7 @@ describe('two edits, the first one slow', () => {
     first.fail('permission-denied');
     await wait(20);
     expect(name()).toBe('Two');
-    expect(service.hasUnsent()).toBe(false);
+    expect(hasUnsent(service)).toBe(false);
     expect(messages[messages.length - 1]).toBeNull();
     await wait(2300); // past the first retry of a failed save
     expect(name()).toBe('Two');
@@ -136,7 +137,7 @@ describe('what waits for the save in flight', () => {
     first.open();
     await flushed;
     expect(name()).toBe('Two');
-    expect(service.hasUnsent()).toBe(false);
+    expect(hasUnsent(service)).toBe(false);
   });
 
   it('a sign-out\'s flush sends again a save that failed while it waited', async () => {
@@ -147,7 +148,7 @@ describe('what waits for the save in flight', () => {
     first.fail('permission-denied'); // not one that is tried again by itself
     await flushed;
     expect(name()).toBe('One');
-    expect(service.hasUnsent()).toBe(false);
+    expect(hasUnsent(service)).toBe(false);
   });
 
   it('a flush that gets no answer gives up at its bound, with the newer edit still unsent', async () => {
@@ -232,7 +233,7 @@ describe('a page close while a save is in flight', () => {
     first.open(); // run again on a fresh read, it puts its own value back
     await wait(SAVED);
     expect(name()).toBe('Two');
-    expect(service.hasUnsent()).toBe(false);
+    expect(hasUnsent(service)).toBe(false);
   });
 
   it('when the page lives on, a change undone while the first save was in flight stays undone', async () => {
@@ -287,7 +288,7 @@ describe('a page close with a new project', () => {
     await wait(SAVED);
     expect(name('n1')).toBe('New, renamed');
     kept();
-    expect(service.hasUnsent()).toBe(false);
+    expect(hasUnsent(service)).toBe(false);
   });
 
   it('created by the save in flight, and changed since: the close changes it, and does not create it again', async () => {
@@ -324,7 +325,7 @@ describe('the same, with the close\'s save landing last', () => {
     opens[1]();
     await wait(SAVED);
     expect(name()).toBe('Alpha');
-    expect(service.hasUnsent()).toBe(false);
+    expect(hasUnsent(service)).toBe(false);
   });
 });
 
@@ -342,7 +343,7 @@ describe('a project gone from the account', () => {
     await wait(SAVED);
     expect(name()).toBe('Alpha one'); // by itself, with no further edit
     expect(cloud.data('ganttapp_projects/a2')).toBeUndefined();
-    expect(service.hasUnsent()).toBe(false);
+    expect(hasUnsent(service)).toBe(false);
     stop();
   });
 
@@ -351,7 +352,7 @@ describe('a project gone from the account', () => {
     page = { ...page, projects: page.projects.filter((p) => p.id !== 'a2') };
     await service.saveAppData(page);
     await wait(SAVED);
-    expect(service.hasUnsent()).toBe(false);
+    expect(hasUnsent(service)).toBe(false);
     await rename('Later');
     await wait(SAVED);
     expect(name()).toBe('Later');
@@ -370,7 +371,7 @@ describe('a project gone from the account', () => {
     page = { ...page, projects: page.projects.filter((p) => p.id !== 'a2') };
     await service.saveAppData(page);
     await wait(SAVED);
-    expect(service.hasUnsent()).toBe(true);
+    expect(hasUnsent(service)).toBe(true);
     cloud.ctl.beforeRead = null;
     await wait(2100);
     expect(cloud.data('ganttapp_projects/a2')).toBeUndefined();
@@ -420,7 +421,7 @@ describe('a snapshot not yet saved', () => {
     cloud.ctl.beforeWrite = () => new Promise<void>((r) => { open = r; });
     const saved = service.addSnapshot(snapshot);
     await wait(5);
-    expect(service.hasUnsent()).toBe(true);
+    expect(hasUnsent(service)).toBe(true);
     expect(service.unsentChanges()).toEqual({ projects: [], other: true });
     let done = false;
     const flushed = service.flush(5000).then(() => { done = true; });

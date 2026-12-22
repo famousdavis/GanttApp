@@ -99,6 +99,19 @@ describe('runCloudTransaction', () => {
     expect(await run(0, 0.999)()).toBe(1499);
   });
 
+  it('waits no longer than usual when the clock was set back during a run', async () => {
+    sdk.runTransaction
+      .mockImplementationOnce(async () => {
+        vi.setSystemTime(Date.now() - 600_000);
+        throw coded('unavailable');
+      })
+      .mockResolvedValue('landed');
+    const given = runCloudTransaction(db, update);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sdk.runTransaction).toHaveBeenCalledTimes(2);
+    await expect(given).resolves.toBe('landed');
+  });
+
   it('gives up at once when the instance was ended during a wait: the session is over', async () => {
     const ended = coded('failed-precondition');
     sdk.runTransaction

@@ -18,6 +18,7 @@ vi.mock('../../../lib/firebase', async () => {
 import { cloud, fakeUser } from '../../../test/account/fakeCloud';
 import { hasUnsent } from '../../../test/account/unsent';
 import { FirestoreGanttStorageServiceImpl, isRetryableSaveError } from '../firestore-gantt-storage-service';
+import { ProjectNotSavedError } from '../cloud-not-saved';
 import { leaveRefusalReason } from '../firestore-sharing';
 import type { AppData } from '../../types/app';
 
@@ -238,6 +239,107 @@ describe('which failures are tried again by themselves', () => {
     await pass(2000);
     expect(nameOf()).toBe('Kept');
     expect(told[told.length - 1]).toBeNull();
+  });
+});
+
+describe('the server ends the sign-in: the SDK lets go of the person before it tells the app', () => {
+  const unsent = () => service.unsentChanges().projects.map((p) => p.project.name).sort();
+  /** The SDK's own order: `currentUser` is null first; the app is told once the browser's storage has answered. */
+  const letGo = () => { cloud.auth.currentUser = null; };
+
+  it('a save refused in between is still there for the end of the session to hold', async () => {
+    cloud.ctl.beforeTransactionCommit = () => {
+      letGo();
+      throw Object.assign(new Error('x'), { code: 'auth/user-token-expired' });
+    };
+    page = { ...page, projects: page.projects.map((p) => (p.id === 's1' ? { ...p, name: 'Shared too' } : p)) };
+    await rename('Unsent');
+    await pass(DEBOUNCED);
+    expect(unsent()).toEqual(['Shared too', 'Unsent']);
+    await pass(60_000);
+    expect(unsent()).toEqual(['Shared too', 'Unsent']);
+    expect(cloud.writes).toEqual([]);
+  });
+
+  it('but not once another person is signed in', async () => {
+    cloud.ctl.beforeTransactionCommit = () => {
+      cloud.auth.currentUser = fakeUser('cat');
+      throw Object.assign(new Error('x'), { code: 'auth/user-token-expired' });
+    };
+    await rename('Unsent');
+    await pass(DEBOUNCED);
+    expect(unsent()).toEqual([]);
+  });
+
+  /** An edit whose save has failed offline: queued, with a retry set. */
+  async function queueAnEdit() {
+    goOffline();
+    await rename('Unsent');
+    await pass(DEBOUNCED);
+    comeBack({ tell: false });
+  }
+
+  it.each([
+    ['the retry', async () => { await pass(2000); }],
+    ['the browser is online again', async () => { window.dispatchEvent(new Event('online')); await pass(0); }],
+    ['a page close, and the page lives on', async () => { window.dispatchEvent(new Event('pagehide')); await pass(0); }],
+    ['a newer edit', async () => { await rename('Unsent'); await pass(DEBOUNCED); }],
+    ['a flush', async () => { await service.flush(5000); }],
+  ])('a save due in between is not started, and its edit stays: %s', async (_what, due) => {
+    await queueAnEdit();
+    letGo();
+    await due();
+    expect(unsent()).toEqual(['Unsent']);
+    expect(cloud.writes).toEqual([]);
+  });
+
+  it('the save queued behind one that is answered in between stays too', async () => {
+    let answer: () => void = () => {};
+    cloud.ctl.beforeTransactionCommit = () => new Promise<void>((r) => { answer = r; });
+    await rename('First');
+    await pass(DEBOUNCED);
+    await rename('Second');
+    await pass(DEBOUNCED);
+    letGo();
+    answer();
+    await pass(60_000);
+    expect(unsent()).toEqual(['Second']);
+  });
+
+  it('nothing waits for that queue for ever, and nothing goes round on it', async () => {
+    await queueAnEdit();
+    letGo();
+    await pass(2000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(await answerOf(service.flush(5000))).toBe('done');
+    expect(await answerOf(service.beginMove(10_000))).toBe('done');
+    service.finishMove();
+    await pass(DEBOUNCED);
+    expect(vi.getTimerCount()).toBe(0);
+    const settled = service.whenSettled(); // a claim's reload
+    expect(await answerOf(settled)).toBe('no answer');
+    expect(unsent()).toEqual(['Unsent']);
+    service.dispose();
+    await expect(settled).resolves.toBe(false);
+  });
+
+  it('a new project\'s first save is one of them: its snapshot is refused, not left waiting', async () => {
+    page = { ...page, projects: [...page.projects, { id: 'n1', name: 'New', owner: 'ann' }] };
+    await service.saveAppData(page);
+    letGo();
+    const snapshot = { id: 'sn', projectId: 'n1', name: 'Snap', timestamp: '2026-01-01T00:00:00.000Z', releases: [] };
+    expect(await answerOf(service.addSnapshot(snapshot))).toBeInstanceOf(ProjectNotSavedError);
+    expect(unsent()).toEqual(['New']);
+  });
+
+  it('the same person is there after all: the next change sends it', async () => {
+    await queueAnEdit();
+    letGo();
+    await pass(2000);
+    cloud.auth.currentUser = fakeUser('ann');
+    await renameRelease('Later');
+    await pass(DEBOUNCED);
+    expect([nameOf(), releaseName()]).toEqual(['Unsent', 'Later']);
   });
 });
 

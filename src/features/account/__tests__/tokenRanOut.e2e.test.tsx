@@ -96,6 +96,32 @@ describe('a save with the sign-in token run out', () => {
     expect(names()).toEqual(['Browser one', 'Browser two']);
   });
 
+  it('the server ends the sign-in while the edit waits: the person is told it was kept', async () => {
+    await editWithNoToken();
+    cloud.auth.currentUser = null; // the SDK lets go of the person first,
+    await comeBack(); //              a save is due meanwhile,
+    await act(async () => { cloud.report(null); }); // and only then is the app told
+    await settle(50);
+    expect(getSession()).toMatchObject({ status: 'signedOut', notice: { kind: 'elsewhere', held: true, lost: false } });
+    expect(heldFor('ann').map((x) => x.held.name)).toEqual(['Unsent']);
+  });
+
+  it('the server ends the sign-in, and refuses the save before the app is told: the same', async () => {
+    await open();
+    await signIn('ann');
+    await settle(250);
+    cloud.ctl.beforeTransactionCommit = () => {
+      cloud.auth.currentUser = null;
+      throw Object.assign(new Error('x'), { code: 'auth/user-token-expired' });
+    };
+    await rename('a1', 'Unsent');
+    await settle(250);
+    await act(async () => { cloud.report(null); });
+    await settle(50);
+    expect(getSession()).toMatchObject({ status: 'signedOut', notice: { kind: 'elsewhere', held: true, lost: false } });
+    expect(heldFor('ann').map((x) => x.held.name)).toEqual(['Unsent']);
+  });
+
   it('a move begins and finishes, and neither it nor the edit loses the other\'s work', async () => {
     await editWithNoToken();
     await act(async () => { void moveTicked('ann', ['b1']); });

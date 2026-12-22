@@ -18,7 +18,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     version: '0.40.1',
     date: 'December 22, 2026',
     items: [
-      <><strong>Fixed</strong> &mdash; Changes no longer stop saving after you&apos;ve been offline or your computer has been asleep. If GanttApp couldn&apos;t renew your sign-in at that moment, nothing more in that tab was saved, even back online, and you weren&apos;t told. Now you&apos;re told, and your changes are saved once you&apos;re back online.</>,
+      <><strong>Fixed</strong> &mdash; Changes no longer stop saving after you&apos;ve been offline or your computer has been asleep. If GanttApp couldn&apos;t renew your sign-in at that moment, nothing more in that tab was saved, even back online, and you weren&apos;t told. Now those changes are saved once you&apos;re back online.</>,
     ],
   },
   {

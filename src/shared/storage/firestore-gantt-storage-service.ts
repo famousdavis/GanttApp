@@ -71,8 +71,9 @@ const RETRYABLE_CODES = new Set([
   // The server did not accept the sign-in token. The SDK drops it, and the next try asks for a new one.
   'unauthenticated',
 ]);
-// A new sign-in token was refused for good. The SDK has signed the person out by then, and the end of the session takes
-// what is unsent (account/lib/controller.ts).
+// A new sign-in token was refused for good. The SDK is signing the person out: it has let go of them, and tells the app
+// only once the browser's storage has answered. Until then what is unsent stays in the queue (see executeSave and
+// saveFailed), where the end of the session finds it (account/lib/controller.ts).
 const SESSION_OVER_CODES = new Set(['auth/user-token-expired', 'auth/user-disabled']);
 
 /**
@@ -1291,6 +1292,10 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
   private async executeSave(moment: SaveMoment = 'queue'): Promise<void> {
     const queued = this.pendingData;
     if (!queued || this.disposed || !this.mayStart(moment)) return;
+    // v0.40.1: nobody is signed in, and the app has not been told yet (see SESSION_OVER_CODES). The queue stays as it
+    // is, and nothing is set to send it: the end of the session, which comes next, reads it. Before, it was emptied here.
+    const signedIn = auth?.currentUser;
+    if (!signedIn) return;
     // v0.38.3: a project evicted here (a Leave, a revoke) is never written:
     // not created again from data the screen still holds, and not deleted,
     // since the baseline no longer holds it.
@@ -1308,11 +1313,11 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     if (!baseline) return this.notifySettle();
 
     // v0.27.0 (Pass 6, I1a / save-side): abort without re-queuing if the
-    // authenticated user has changed since this save was queued. Without
+    // authenticated user is another person since this save was queued. Without
     // this, a stale save would fire under the new user's auth token, hit
     // Firestore's membership check, fail with permission-denied, re-queue,
     // and loop forever — same failure shape as I2 (eviction infinite loop).
-    if (auth?.currentUser?.uid !== this.uid) return this.notifySettle();
+    if (signedIn.uid !== this.uid) return this.notifySettle();
 
     // Registered in the turn that captured the data, so the guards that read
     // in-flight saves never miss one.
@@ -1368,8 +1373,11 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     const message = sanitizeFirebaseError(error);
     console.error('Failed to save cloud data:', message);
     // If disposed, do not re-queue: the session has ended and this data has
-    // been held or given up. v0.27.0 (Pass 6, I1a): nor if uid changed mid-save.
-    if (!this.disposed && !save.beside && !this.pendingData && auth?.currentUser?.uid === this.uid) {
+    // been held or given up. v0.27.0 (Pass 6, I1a): nor if another person
+    // signed in mid-save. With nobody signed in, do (v0.40.1): the end of the
+    // session comes next, and holds what it finds in the queue.
+    const signedIn = auth?.currentUser;
+    if (!this.disposed && !save.beside && !this.pendingData && (!signedIn || signedIn.uid === this.uid)) {
       // D: without the projects pruned while it was in flight.
       this.pendingData = withoutProjects(save.data, save.pruned);
       save.requeued = true;

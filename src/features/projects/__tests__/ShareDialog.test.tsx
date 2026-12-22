@@ -289,6 +289,23 @@ describe('ShareDialog', () => {
       expect(screen.getByText('editor@test.com')).toBeInTheDocument();
     });
 
+    it('says it in the app\'s words, not the SDK\'s, when the sign-in token has run out offline (v0.40.1)', async () => {
+      const sdk = Object.assign(
+        new Error('Firebase: A network AuthError has occurred. (auth/network-request-failed).'),
+        { code: 'auth/network-request-failed' },
+      );
+      renderDialog(createMockCloudStorage({
+        getProjectMembers: vi.fn().mockResolvedValue([OWNER, EDITOR]),
+        removeCollaborator: vi.fn().mockRejectedValue(sdk),
+      }));
+
+      fireEvent.click(within(await openRemoveConfirm()).getByRole('button', { name: 'Remove' }));
+
+      expect(await screen.findByText('Network error. Please check your connection and try again.')).toBeInTheDocument();
+      expect(screen.queryByText(/Firebase/)).toBeNull();
+      expect(screen.getByText('editor@test.com')).toBeInTheDocument();
+    });
+
     it.each(['light', 'dark'] as const)('in %s mode the reason a removal failed is in the tab\'s red', async (theme) => {
       localStorage.setItem('gantt-theme', theme);
       try {

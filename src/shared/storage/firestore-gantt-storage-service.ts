@@ -68,12 +68,23 @@ const RETRY_FIRST_MS = 2_000;
 const RETRY_MAX_MS = 30_000;
 const RETRYABLE_CODES = new Set([
   'unavailable', 'deadline-exceeded', 'aborted', 'resource-exhausted', 'internal', 'unknown', 'cancelled',
+  // The server did not accept the sign-in token. The SDK drops it, and the next try asks for a new one.
+  'unauthenticated',
 ]);
+// A new sign-in token was refused for good. The SDK has signed the person out by then, and the end of the session takes
+// what is unsent (account/lib/controller.ts).
+const SESSION_OVER_CODES = new Set(['auth/user-token-expired', 'auth/user-disabled']);
 
-/** A save failure that passes by itself. A refusal by the rules does not, and is not retried on a timer. */
+/**
+ * A save failure that passes by itself. A refusal by the rules does not, and is not retried on a timer. Every other
+ * `auth/…` code (v0.40.1) means the sign-in token had run out and no new one could be had: `auth/network-request-failed`
+ * offline or just woken, `auth/too-many-requests`, or a trouble of the token server, which the SDK names after the
+ * server's own text, so those cannot be listed.
+ */
 export function isRetryableSaveError(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === 'string' && RETRYABLE_CODES.has(code);
+  if (typeof code !== 'string') return false;
+  return RETRYABLE_CODES.has(code) || (code.startsWith('auth/') && !SESSION_OVER_CODES.has(code));
 }
 
 type ReleaseCallback = (releases: Release[], snapshot: QuerySnapshot) => void;
@@ -1130,8 +1141,9 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     }, DEBOUNCE_MS);
   }
 
+  /** Nothing once the session has ended (v0.40.1): a save answered after it would put its failure on the next page. */
   private report(message: string | null): void {
-    this.onSaveResult?.(message);
+    if (!this.disposed) this.onSaveResult?.(message);
   }
 
   /** Snapshot writes throw, so the action that asked can say it did not happen. */

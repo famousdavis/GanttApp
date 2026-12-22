@@ -46,6 +46,11 @@ export function createFakeCloud() {
     beforeWrite: null as ((paths: string[]) => Promise<void> | void) | null,
     /** Every commit is sent and gets no answer: it never settles, and nor does the end of its instance. */
     holdCommits: false,
+    /**
+     * The sign-in token has run out and asking for a new one fails with this code (`auth/network-request-failed` offline).
+     * Only a transaction meets it as an error: it asks for a token of its own at each run.
+     */
+    tokenFails: null as string | null,
   };
   let instance: Instance = { ended: false, unanswered: false };
   let answered: () => void = () => {};
@@ -134,6 +139,22 @@ export function createFakeCloud() {
     return docSnap(r.path, docs, false);
   });
 
+  const transact = (i: Instance) => fakeRunTransaction({
+    read: async (path) => {
+      if (ctl.tokenFails) throw coded(ctl.tokenFails);
+      if (!ctl.online) throw coded('unavailable');
+      const snap = await getOne(ref(i, path));
+      return snap.data();
+    },
+    current: (path) => docs.get(path),
+    commit: async (ops) => {
+      if (ctl.tokenFails) throw coded(ctl.tokenFails);
+      return commit(i, ops);
+    },
+    beforeCommit: () => ctl.beforeTransactionCommit?.(),
+    isDeleteField: isDelete,
+  });
+
   const firestore = {
     collection: (i: Instance, path: string) => ref(i, path),
     doc: (i: Instance, path: string) => ref(i, path),
@@ -161,17 +182,10 @@ export function createFakeCloud() {
         commit: () => write(i, ops),
       };
     },
-    runTransaction: <T>(i: Instance, run: (tx: unknown) => Promise<T>) => fakeRunTransaction({
-      read: async (path) => {
-        if (!ctl.online) throw coded('unavailable');
-        const snap = await getOne(ref(i, path));
-        return snap.data();
-      },
-      current: (path) => docs.get(path),
-      commit: (ops) => commit(i, ops),
-      beforeCommit: () => ctl.beforeTransactionCommit?.(),
-      isDeleteField: isDelete,
-    })(i, run),
+    runTransaction: async <T>(i: Instance, run: (tx: unknown) => Promise<T>, options?: { maxAttempts?: number }) => {
+      check(i);
+      return transact(i)(i, run, options);
+    },
     onSnapshot: (r: Ref, a: unknown, b?: unknown, c?: unknown) => {
       const [next, error] = (typeof a === 'function' ? [a, b] : [b, c]) as [Listener['next'], Listener['error']];
       const listener: Listener = { path: r.path, next, error, instance: r.instance, doc: r.path.split('/').length % 2 === 0 };
@@ -247,7 +261,7 @@ export function createFakeCloud() {
       providers.length = 0;
       nextUser = null;
       popupFails = null;
-      Object.assign(ctl, { online: true, failCommits: null, beforeRead: null, beforeTransactionCommit: null, beforeWrite: null, holdCommits: false });
+      Object.assign(ctl, { online: true, failCommits: null, beforeRead: null, beforeTransactionCommit: null, beforeWrite: null, holdCommits: false, tokenFails: null });
     },
     nextUser: (u: FakeUser | null) => { nextUser = u; popupFails = null; },
     failPopup: (code: string) => { popupFails = code; },

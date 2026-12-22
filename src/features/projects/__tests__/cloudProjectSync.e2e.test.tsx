@@ -303,6 +303,8 @@ const saves = vi.hoisted(() => ({
 }));
 
 // A real transaction over this fake (v0.36.1): the save's phase 2 runs in one.
+// The tests here do not wait what a failed transaction waits before it runs again (cloud-transaction.test.ts does).
+vi.mock('../../../shared/storage/cloud-transaction-wait', () => ({ waitToRunAgain: async () => {} }));
 vi.mock('firebase/firestore', async () => {
   const { transactionOverFake } = await import('../../../test/fakeRunTransaction');
   return { ...fake.api, runTransaction: transactionOverFake(fake.api, fake.state.docs) };

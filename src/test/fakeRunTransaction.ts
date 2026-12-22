@@ -15,10 +15,17 @@
 //   - a document read that has changed by the time of the commit fails it with
 //     `aborted`, as Firestore's optimistic concurrency does, and the function
 //     is run again on fresh reads;
-//   - a failure is retried, up to `maxAttempts` runs in all (the SDK's default
-//     is 5), when its code is aborted, failed-precondition, already-exists or a
-//     transient one; any other code (permission-denied, not-found…) rejects at
-//     once.
+//   - a failure is retried, up to `maxAttempts` runs in all (5 unless the code
+//     under test passes its own), when its code is aborted, failed-precondition,
+//     already-exists or a transient one, `unauthenticated` included; any other
+//     Firestore code (permission-denied, not-found…) rejects at once;
+//   - with an attempt left, a code that is not Firestore's, such as the
+//     `auth/network-request-failed` of a sign-in token that cannot be renewed,
+//     makes the SDK's own retry rule throw, and the transaction NEVER answers
+//     (v0.40.1; until then this fake rejected at once, and hid that every later
+//     save waited behind it). On the last attempt the SDK does not ask, and the
+//     transaction rejects. The SDK's waits between runs are left out, and so is
+//     that a write-only transaction which never answers ends the whole client.
 // What it cannot show is that Firestore itself aborts on a write made between
 // the read and the commit. That is the SDK's documented contract; the release
 // report has an emulator run of it.
@@ -47,13 +54,16 @@ export interface FakeTransactionHost {
   isDeleteField: (value: unknown) => boolean;
   /** Runs at the start of each commit attempt, before the conflict check: where a test lands a write by someone else. */
   beforeCommit?: () => Promise<void> | void;
-  maxAttempts?: number;
 }
 
 const RETRIED = new Set([
   'aborted', 'failed-precondition', 'already-exists',
-  'unavailable', 'deadline-exceeded', 'resource-exhausted', 'internal', 'unknown', 'cancelled',
+  'unavailable', 'deadline-exceeded', 'resource-exhausted', 'internal', 'unknown', 'cancelled', 'unauthenticated',
 ]);
+const REJECTED = new Set([
+  'invalid-argument', 'not-found', 'permission-denied', 'out-of-range', 'unimplemented', 'data-loss',
+]);
+const never = new Promise<never>(() => {});
 
 const coded = (code: string, message: string) => Object.assign(new Error(message), { code });
 
@@ -105,10 +115,11 @@ type Pending =
   | { kind: 'delete'; path: string };
 
 export function fakeRunTransaction(host: FakeTransactionHost) {
-  const maxAttempts = host.maxAttempts ?? 5;
-  return async <T>(_db: unknown, updateFunction: (tx: unknown) => Promise<T>): Promise<T> => {
-    let lastError: unknown;
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  return async <T>(
+    _db: unknown, updateFunction: (tx: unknown) => Promise<T>, options?: { maxAttempts?: number },
+  ): Promise<T> => {
+    const maxAttempts = options?.maxAttempts ?? 5;
+    for (let attempt = 1; ; attempt++) {
       const reads = new Map<string, string>();
       const writes: Pending[] = [];
       const tx = {
@@ -155,12 +166,11 @@ export function fakeRunTransaction(host: FakeTransactionHost) {
         await host.commit(ops);
         return result;
       } catch (error) {
-        lastError = error;
         const code = (error as { code?: unknown } | null)?.code;
-        if (typeof code !== 'string' || !RETRIED.has(code)) throw error;
+        if (typeof code !== 'string' || attempt >= maxAttempts || REJECTED.has(code)) throw error;
+        if (!RETRIED.has(code)) return never;
       }
     }
-    throw lastError;
   };
 }
 

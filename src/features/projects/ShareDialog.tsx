@@ -32,6 +32,7 @@ import type { PendingInvite, ProjectRole } from '../../shared/types/firestore';
 import { getSendInvitationEmail } from '../../lib/firebase';
 import { mapInvitationError } from '../../lib/invitation-errors';
 import { modalSurfaceProps } from '../../shared/utils/modalSurface';
+import { sanitizeFirebaseError } from '../../shared/utils/validation';
 import { projectsTabPalette, patchedColors } from './projectsTabPalette';
 
 // This dialog opens only from the Projects tab, so it takes that tab's colours:
@@ -124,7 +125,10 @@ export function ShareDialog({ projectId, projectName, cloudStorage, onClose }: S
       const result = await cloudStorage.getProjectMembers(projectId);
       setMembers(result);
     } catch (err) {
-      setInviteError(err instanceof Error ? err.message : 'Failed to remove member');
+      // v0.40.1: with the sign-in token run out, the error's own text is the SDK's.
+      const tokenRanOut = String((err as { code?: unknown } | null)?.code).startsWith('auth/');
+      if (tokenRanOut) setInviteError(sanitizeFirebaseError(err));
+      else setInviteError(err instanceof Error ? err.message : 'Failed to remove member');
     } finally {
       setActionLoading(false);
     }

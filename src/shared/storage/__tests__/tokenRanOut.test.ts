@@ -58,6 +58,7 @@ async function answerOf(work: Promise<unknown>): Promise<unknown> {
 
 beforeEach(async () => {
   vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0.5); // the middle of each of the transaction's waits
   vi.spyOn(console, 'error').mockImplementation(() => {});
   cloud.reset();
   cloud.auth.currentUser = fakeUser('ann');
@@ -208,7 +209,7 @@ describe('contention with a collaborator', () => {
       cloud.docs.set(path, { ...cloud.data(path), members: { ann: 'owner', cat: 'editor', [`dan${meanwhile}`]: 'viewer' } });
     };
     await rename('Mine');
-    await pass(DEBOUNCED + 4500); // two more runs, after the SDK's waits
+    await pass(DEBOUNCED + 1000 + 1500); // two more runs, after the SDK's waits
     expect(nameOf()).toBe('Mine');
     expect(cloud.data('ganttapp_projects/a1')!.members).toEqual({ ann: 'owner', cat: 'editor', dan0: 'viewer' });
     expect(told).toEqual([null]);
@@ -231,7 +232,7 @@ describe('which failures are tried again by themselves', () => {
   it('`unauthenticated`: the edit lands by the retry, with no other change made', async () => {
     cloud.ctl.failCommits = 'unauthenticated';
     await rename('Kept');
-    await pass(DEBOUNCED + 13_000); // five runs of the transaction, at their longest waits
+    await pass(DEBOUNCED + 1000 + 1500 + 2250 + 3375); // the transaction's five runs
     expect(told).toEqual(['Authentication required. Please sign in again.']);
     cloud.ctl.failCommits = null;
     await pass(2000);

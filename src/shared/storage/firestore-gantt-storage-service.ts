@@ -68,12 +68,24 @@ const RETRY_FIRST_MS = 2_000;
 const RETRY_MAX_MS = 30_000;
 const RETRYABLE_CODES = new Set([
   'unavailable', 'deadline-exceeded', 'aborted', 'resource-exhausted', 'internal', 'unknown', 'cancelled',
+  // The server did not accept the sign-in token. The SDK drops it, and the next try asks for a new one.
+  'unauthenticated',
 ]);
+// A new sign-in token was refused for good. The SDK is signing the person out: it has let go of them, and tells the app
+// only once the browser's storage has answered. Until then what is unsent stays in the queue (see executeSave and
+// saveFailed), where the end of the session finds it (account/lib/controller.ts).
+const SESSION_OVER_CODES = new Set(['auth/user-token-expired', 'auth/user-disabled']);
 
-/** A save failure that passes by itself. A refusal by the rules does not, and is not retried on a timer. */
+/**
+ * A save failure that passes by itself. A refusal by the rules does not, and is not retried on a timer. Every other
+ * `auth/…` code (v0.40.1) means the sign-in token had run out and no new one could be had: `auth/network-request-failed`
+ * offline or just woken, `auth/too-many-requests`, or a trouble of the token server, which the SDK names after the
+ * server's own text, so those cannot be listed.
+ */
 export function isRetryableSaveError(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === 'string' && RETRYABLE_CODES.has(code);
+  if (typeof code !== 'string') return false;
+  return RETRYABLE_CODES.has(code) || (code.startsWith('auth/') && !SESSION_OVER_CODES.has(code));
 }
 
 type ReleaseCallback = (releases: Release[], snapshot: QuerySnapshot) => void;
@@ -1130,8 +1142,9 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     }, DEBOUNCE_MS);
   }
 
+  /** Nothing once the session has ended (v0.40.1): a save answered after it would put its failure on the next page. */
   private report(message: string | null): void {
-    this.onSaveResult?.(message);
+    if (!this.disposed) this.onSaveResult?.(message);
   }
 
   /** Snapshot writes throw, so the action that asked can say it did not happen. */
@@ -1279,6 +1292,10 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
   private async executeSave(moment: SaveMoment = 'queue'): Promise<void> {
     const queued = this.pendingData;
     if (!queued || this.disposed || !this.mayStart(moment)) return;
+    // v0.40.1: nobody is signed in, and the app has not been told yet (see SESSION_OVER_CODES). The queue stays as it
+    // is, and nothing is set to send it: the end of the session, which comes next, reads it. Before, it was emptied here.
+    const signedIn = auth?.currentUser;
+    if (!signedIn) return;
     // v0.38.3: a project evicted here (a Leave, a revoke) is never written:
     // not created again from data the screen still holds, and not deleted,
     // since the baseline no longer holds it.
@@ -1296,11 +1313,11 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     if (!baseline) return this.notifySettle();
 
     // v0.27.0 (Pass 6, I1a / save-side): abort without re-queuing if the
-    // authenticated user has changed since this save was queued. Without
+    // authenticated user is another person since this save was queued. Without
     // this, a stale save would fire under the new user's auth token, hit
     // Firestore's membership check, fail with permission-denied, re-queue,
     // and loop forever — same failure shape as I2 (eviction infinite loop).
-    if (auth?.currentUser?.uid !== this.uid) return this.notifySettle();
+    if (signedIn.uid !== this.uid) return this.notifySettle();
 
     // Registered in the turn that captured the data, so the guards that read
     // in-flight saves never miss one.
@@ -1356,8 +1373,11 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     const message = sanitizeFirebaseError(error);
     console.error('Failed to save cloud data:', message);
     // If disposed, do not re-queue: the session has ended and this data has
-    // been held or given up. v0.27.0 (Pass 6, I1a): nor if uid changed mid-save.
-    if (!this.disposed && !save.beside && !this.pendingData && auth?.currentUser?.uid === this.uid) {
+    // been held or given up. v0.27.0 (Pass 6, I1a): nor if another person
+    // signed in mid-save. With nobody signed in, do (v0.40.1): the end of the
+    // session comes next, and holds what it finds in the queue.
+    const signedIn = auth?.currentUser;
+    if (!this.disposed && !save.beside && !this.pendingData && (!signedIn || signedIn.uid === this.uid)) {
       // D: without the projects pruned while it was in flight.
       this.pendingData = withoutProjects(save.data, save.pruned);
       save.requeued = true;

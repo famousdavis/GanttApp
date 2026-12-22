@@ -289,6 +289,24 @@ describe('ShareDialog', () => {
       expect(screen.getByText('editor@test.com')).toBeInTheDocument();
     });
 
+    it.each([
+      ['auth/network-request-failed', 'Network error. Please check your connection and try again.'],
+      ['auth/too-many-requests', 'Too many sign-in attempts. Please try again later.'],
+      ['auth/internal-error-encountered.', 'An error occurred. Please try again.'],
+    ])('says it in the app\'s words, not the SDK\'s, when no new sign-in token can be had: %s (v0.40.1)', async (code, words) => {
+      const sdk = Object.assign(new Error(`Firebase: Error (${code}).`), { code });
+      renderDialog(createMockCloudStorage({
+        getProjectMembers: vi.fn().mockResolvedValue([OWNER, EDITOR]),
+        removeCollaborator: vi.fn().mockRejectedValue(sdk),
+      }));
+
+      fireEvent.click(within(await openRemoveConfirm()).getByRole('button', { name: 'Remove' }));
+
+      expect(await screen.findByText(words)).toBeInTheDocument();
+      expect(screen.queryByText(/Firebase/)).toBeNull();
+      expect(screen.getByText('editor@test.com')).toBeInTheDocument();
+    });
+
     it.each(['light', 'dark'] as const)('in %s mode the reason a removal failed is in the tab\'s red', async (theme) => {
       localStorage.setItem('gantt-theme', theme);
       try {

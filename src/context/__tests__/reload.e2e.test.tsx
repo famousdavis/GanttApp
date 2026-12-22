@@ -12,6 +12,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+// The tests here do not wait what a failed transaction waits before it runs again (cloud-transaction.test.ts does).
+vi.mock('../../shared/storage/cloud-transaction-wait', () => ({ waitToRunAgain: async () => {} }));
 vi.mock('firebase/firestore', async (original) => (await import('../../test/account/reloadEnv')).env.firestoreModule(original));
 vi.mock('../../lib/firebase', async () => {
   const { env } = await import('../../test/account/reloadEnv');

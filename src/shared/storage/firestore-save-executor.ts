@@ -9,7 +9,8 @@ import type { AppData } from '../types/app';
 import type { Project, Release } from '../types/models';
 import type { ChangeLogEntry, FirestoreProjectMeta } from '../types/firestore';
 import type { Firestore, Transaction } from 'firebase/firestore';
-import { deleteField, doc, runTransaction, writeBatch } from 'firebase/firestore';
+import { deleteField, doc, writeBatch } from 'firebase/firestore';
+import { runCloudTransaction } from './cloud-transaction';
 import {
   projectToFirestoreMeta,
   releaseToFirestore,
@@ -344,9 +345,9 @@ export async function executeFirestoreSave(
     onNewProjectsCommitted?.(data.projects.filter(p => newProjectIds.has(p.id)));
   }
 
-  // Phase 2. Firestore may run the function more than once; only the last
-  // run's skips are the save's.
-  const phase2Skipped = await runTransaction(db, (tx) => runPhase2(db, uid, data, prev, newProjectIds, tx));
+  // Phase 2. The function may run more than once; only the last run's skips
+  // are the save's.
+  const phase2Skipped = await runCloudTransaction(db, (tx) => runPhase2(db, uid, data, prev, newProjectIds, tx));
   skipped?.push(...phase2Skipped);
   return structuredClone(data);
 }

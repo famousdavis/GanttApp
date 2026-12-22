@@ -112,6 +112,8 @@ const fake = vi.hoisted(() => {
   return { state, api, applyCommit, read };
 });
 
+// The tests here do not wait what a failed transaction waits before it runs again (cloud-transaction.test.ts does).
+vi.mock('../cloud-transaction-wait', () => ({ waitToRunAgain: async () => {} }));
 vi.mock('firebase/firestore', async () => {
   const { fakeRunTransaction } = await import('../../../test/fakeRunTransaction');
   const { state } = fake;
@@ -1403,6 +1405,7 @@ describe('FirestoreGanttStorageServiceImpl — Leave project (v0.38.3)', () => {
       const { leaveRefusalReason } = await import('../firestore-sharing');
       expect(leaveRefusalReason(coded('permission-denied'))).toBe('the server refused it');
       expect(leaveRefusalReason(coded('unavailable'))).toBe('the server could not be reached');
+      expect(leaveRefusalReason(coded('auth/network-request-failed'))).toBe('the server could not be reached');
       expect(leaveRefusalReason(coded('internal'))).toBe('something went wrong');
       expect(leaveRefusalReason(new Error('raw details'))).toBe('something went wrong');
       expect(leaveRefusalReason(undefined)).toBe('something went wrong');

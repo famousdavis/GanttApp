@@ -1,5 +1,11 @@
 # Change Log
 
+## Version 0.40.1 (2026-12-22)
+
+### Fixed
+
+- **Changes no longer stop saving after you've been offline or your computer has been asleep.** If GanttApp couldn't renew your sign-in at that moment, nothing more in that tab was saved, even back online, and you weren't told. Now those changes are saved once you're back online.
+
 ## Version 0.40.0 (2026-12-17)
 
 ### Changed

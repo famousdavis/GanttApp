@@ -9,6 +9,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+// The tests here do not wait what a failed transaction waits before it runs again (cloud-transaction.test.ts does).
+vi.mock('../cloud-transaction-wait', () => ({ waitToRunAgain: async () => {} }));
 vi.mock('firebase/firestore', async () => (await import('../../../test/account/fakeCloud')).cloud.firestore);
 vi.mock('../../../lib/firebase', async () => {
   const { cloud } = await import('../../../test/account/fakeCloud');

@@ -13,7 +13,8 @@
 
 import type { FirestoreProjectMeta, PendingInvite, ProjectRole } from '../types/firestore';
 import type { Firestore } from 'firebase/firestore';
-import { doc, getDoc, getDocs, collection, deleteField, query, where, runTransaction, Timestamp } from 'firebase/firestore';
+import { doc, getDoc, getDocs, collection, deleteField, query, where, Timestamp } from 'firebase/firestore';
+import { runCloudTransaction } from './cloud-transaction';
 import { appendChangeLogEntry } from '../utils/firestore-converters';
 
 /**
@@ -41,7 +42,7 @@ export async function removeCollaborator(
 
   const projectRef = doc(db, `ganttapp_projects/${projectId}`);
 
-  await runTransaction(db, async (tx) => {
+  await runCloudTransaction(db, async (tx) => {
     const projectSnap = await tx.get(projectRef);
 
     // Guard 2: project must exist.
@@ -106,7 +107,7 @@ export class LeaveNotAllowedError extends Error {
  */
 export async function leaveProject(db: Firestore, uid: string, projectId: string): Promise<void> {
   const projectRef = doc(db, `ganttapp_projects/${projectId}`);
-  await runTransaction(db, async (tx) => {
+  await runCloudTransaction(db, async (tx) => {
     const projectSnap = await tx.get(projectRef);
     if (!projectSnap.exists()) throw new LeaveNotAllowedError('not-member');
     const meta = projectSnap.data() as FirestoreProjectMeta;
@@ -128,7 +129,8 @@ export function leaveRefusalReason(error: unknown): string {
   }
   const code = (error as { code?: unknown } | null)?.code;
   if (code === 'permission-denied') return 'the server refused it';
-  if (code === 'unavailable') return 'the server could not be reached';
+  // The second: offline, with the sign-in token run out (v0.40.1).
+  if (code === 'unavailable' || code === 'auth/network-request-failed') return 'the server could not be reached';
   return 'something went wrong';
 }
 

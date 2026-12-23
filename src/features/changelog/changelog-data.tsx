@@ -15,6 +15,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '0.40.2',
+    date: 'December 22, 2026',
+    items: [
+      <><strong>Fixed</strong> &mdash; Screen readers now read the guide&apos;s link on the About page clearly: &ldquo;Open PDF (Quick Reference Guide, opens in a new tab)&rdquo;. Before, it had a stray space and a colon in the middle.</>,
+      <><strong>Fixed</strong> &mdash; On the About page, a link&apos;s arrow (↗) no longer drops onto a line by itself when the window is narrow.</>,
+    ],
+  },
+  {
     version: '0.40.1',
     date: 'December 22, 2026',
     items: [

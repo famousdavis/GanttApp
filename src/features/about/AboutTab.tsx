@@ -34,12 +34,13 @@ export function AboutHeading() {
   return <>About GanttApp{TM}</>;
 }
 
-/** "↗" for a link that opens a new tab, and what a screen reader hears in its place (contract §7 About). */
-function NewTab({ label = '' }: { label?: string }) {
+/** "↗" for a link that opens a new tab, and what a screen reader hears in its place, leading space included (contract §7
+ * About). An Open PDF link passes its own words, which name the guide. */
+function NewTab({ hidden = ' (opens in a new tab)' }: { hidden?: string }) {
   return (
     <>
       <span aria-hidden="true"> ↗</span>
-      <span className="sf-sr">{label} (opens in a new tab)</span>
+      <span className="sf-sr">{hidden}</span>
     </>
   );
 }
@@ -105,7 +106,7 @@ export function AboutTab({ onOpenChangelog }: AboutTabProps) {
                 <p className="sf-guide-text">{g.description}</p>
               </div>
               <a className="sf-guide-open" href={`/${g.file}`} target="_blank" rel="noopener noreferrer">
-                Open PDF<NewTab label={`: ${g.title}`} />
+                Open PDF<NewTab hidden={` (${g.title}, opens in a new tab)`} />
               </a>
             </li>
           ))}

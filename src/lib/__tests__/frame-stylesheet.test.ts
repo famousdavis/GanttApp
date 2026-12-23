@@ -17,7 +17,7 @@ import { describe, it, expect } from 'vitest';
  * It is imported once, from pages/_app.tsx, and LAST: `.sf-btn` and `.pt-btn` are one class each, so source order
  * decides, and the frame's 36 px / 14 px / 500 must win on the toolbar buttons.
  */
-const MD5 = '75b9b3d3d26eedb13c7040a56ba7e74d';
+const MD5 = '5e1df0cf9cabc3494f80bef76188c4f1';
 const ROOT = process.cwd();
 const VENDORED = join(ROOT, 'styles', 'spert-frame.css');
 
@@ -36,8 +36,8 @@ describe('the vendored frame stylesheet (FRAME26)', () => {
     expect(createHash('md5').update(readFileSync(VENDORED)).digest('hex')).toBe(MD5);
   });
 
-  it('declares version "5"', () => {
-    expect(readFileSync(VENDORED, 'utf8')).toMatch(/--sf-version:\s*"5";/);
+  it('declares version "6"', () => {
+    expect(readFileSync(VENDORED, 'utf8')).toMatch(/--sf-version:\s*"6";/);
   });
 
   it('pages/_app.tsx imports it exactly once, and last of the stylesheets', () => {

@@ -19,6 +19,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     date: 'December 25, 2026',
     items: [
       <><strong>Changed</strong> &mdash; When you sign in, GanttApp asks you to accept the new Terms of Service and Privacy Policy, effective December 31, 2026. If you&apos;re already signed in and haven&apos;t accepted them, it signs you out the next time you open it, so that you can accept them when you sign in again.</>,
+      <><strong>Changed</strong> &mdash; In Settings, the hint for the export Identifier is now &ldquo;e.g., team name&rdquo;.</>,
       <>If a GanttApp tab has been open since before this release, reload it.</>,
     ],
   },

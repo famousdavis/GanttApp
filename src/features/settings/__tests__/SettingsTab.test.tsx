@@ -88,7 +88,7 @@ describe('SettingsTab', () => {
   it('renders Name and Identifier input fields', () => {
     render(<SettingsTab />, { wrapper: FullWrapper });
     expect(screen.getByPlaceholderText(/Jane Smith/)).toBeTruthy();
-    expect(screen.getByPlaceholderText(/student ID, email, or team name/)).toBeTruthy();
+    expect(screen.getByPlaceholderText('e.g., team name')).toBeTruthy();
   });
 
   describe('Work Week section (v15.0)', () => {

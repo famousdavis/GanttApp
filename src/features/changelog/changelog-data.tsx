@@ -15,6 +15,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '0.40.3',
+    date: 'December 25, 2026',
+    items: [
+      <><strong>Changed</strong> &mdash; When you sign in, GanttApp asks you to accept the new Terms of Service and Privacy Policy, effective December 31, 2026. If you&apos;re already signed in and haven&apos;t accepted them, it signs you out the next time you open it, so that you can accept them when you sign in again.</>,
+      <>If a GanttApp tab has been open since before this release, reload it.</>,
+    ],
+  },
+  {
     version: '0.40.2',
     date: 'December 22, 2026',
     items: [

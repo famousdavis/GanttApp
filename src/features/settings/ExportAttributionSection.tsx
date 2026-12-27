@@ -94,7 +94,7 @@ export function ExportAttributionSection({
           onFocus={identifierField.handleFocus}
           onBlur={identifierField.handleBlur}
           onKeyDown={identifierField.handleKeyDown}
-          placeholder="e.g., student ID, email, or team name"
+          placeholder="e.g., team name"
           maxLength={100}
           style={inputStyle}
         />

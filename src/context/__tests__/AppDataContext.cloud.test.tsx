@@ -95,7 +95,7 @@ vi.mock('firebase/firestore', () => ({
   doc: vi.fn(),
   getDoc: vi.fn().mockResolvedValue({
     exists: () => true,
-    data: () => ({ tosVersion: '04-05-2026' }),
+    data: () => ({ tosVersion: '12-31-2026' }),
   }),
   setDoc: vi.fn().mockResolvedValue(undefined),
   collection: vi.fn(),
@@ -104,7 +104,7 @@ vi.mock('firebase/firestore', () => ({
 }));
 
 vi.mock('../../lib/version', () => ({
-  TOS_VERSION: '04-05-2026',
+  TOS_VERSION: '12-31-2026',
   APP_ID: 'ganttapp',
   APP_VERSION: '0.27.1',
 }));

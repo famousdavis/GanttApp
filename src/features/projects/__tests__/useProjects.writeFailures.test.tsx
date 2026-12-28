@@ -144,8 +144,7 @@ describe('useProjects — snapshot write failures are surfaced (v0.28.10)', () =
       expect(deleted).toBe(false);
       expect(alertSpy).toHaveBeenCalledTimes(1);
       expect(alertSpy.mock.calls[0][0]).toBe(
-        'This project was not deleted, because its saved snapshots could not be removed. ' +
-        'Permission denied. Please check your account access.'
+        'This project was not deleted. Permission denied. Please check your account access.'
       );
     });
 
@@ -168,7 +167,7 @@ describe('useProjects — snapshot write failures are surfaced (v0.28.10)', () =
       expect(setSelectedProjectId).not.toHaveBeenCalled();
       expect(onRemoved).not.toHaveBeenCalled();
       expect(alertSpy.mock.calls[0][0]).toBe(
-        `This project was not deleted, because its saved snapshots could not be removed. ${QUOTA_TEXT}`
+        `This project was not deleted. ${QUOTA_TEXT}`
       );
     });
 

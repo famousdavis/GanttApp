@@ -1556,6 +1556,66 @@ describe('a project created in a cloud session that loaded normally, end to end'
     });
   });
 
+  describe('DP: a project that is deleted or replaced takes its releases and snapshots with it', () => {
+    const storedUnder = (id: string) =>
+      Array.from(fake.state.docs.keys()).filter((p) => p === `ganttapp_projects/${id}` || p.startsWith(`ganttapp_projects/${id}/`));
+
+    it('the Delete button: nothing of it stays in the cloud, and nothing of another project goes', async () => {
+      seed();
+      await openCloud();
+      deleteViaTile('Alpha');
+      await wait(600);
+
+      expect(onScreen()).toEqual(['Beta']);
+      expect(storedUnder('p1')).toEqual([]);
+      expect(storedUnder('p2')).toEqual(['ganttapp_projects/p2', 'ganttapp_projects/p2/releases/r3']);
+      expect(alertSpy).not.toHaveBeenCalled();
+      expect(syncErrorNow()).toBeNull();
+    });
+
+    it('a delete that fails: the project stays on screen and in the cloud, whole, and an alert says so', async () => {
+      seed();
+      await openCloud();
+      const before = storedUnder('p1');
+      fake.config.failCommits = Object.assign(new Error('raw'), { code: 'permission-denied' });
+      deleteViaTile('Alpha');
+      await wait(600);
+
+      expect(alertSpy).toHaveBeenCalledWith('This project was not deleted. Permission denied. Please check your account access.');
+      expect(onScreen()).toEqual(['Alpha', 'Beta']);
+      expect(storedUnder('p1')).toEqual(before);
+    });
+
+    it.each([{ withSnapshot: true }, { withSnapshot: false }])(
+      'a merge import that replaces it by name (a snapshot in the file: $withSnapshot)', async ({ withSnapshot }) => {
+        seed();
+        await openCloud();
+        importFile(projectExport({ id: 'imp9', name: 'Alpha' }, withSnapshot));
+        fireEvent.click(await screen.findByLabelText('Replace existing with imported'));
+        fireEvent.click(screen.getByRole('button', { name: 'Confirm Import' }));
+        await wait(900);
+
+        expect(bannerText()).toContain('1 replaced.');
+        expect(storedUnder('p1')).toEqual([]);
+        expect(storedUnder(idOf('Alpha')!)).toHaveLength(withSnapshot ? 3 : 2);
+        expect(syncErrorNow()).toBeNull();
+      });
+
+    it.each([{ withSnapshot: true }, { withSnapshot: false }])(
+      'a Replace All (a snapshot in the file: $withSnapshot)', async ({ withSnapshot }) => {
+        seed();
+        await openCloud();
+        await replaceAllWith(allProjectsFile([IMP1], withSnapshot));
+        await wait(900);
+
+        expect(bannerText()).toContain('All data replaced. 1 project imported.');
+        expect(storedUnder('p1')).toEqual([]);
+        expect(storedUnder('p2')).toEqual([]);
+        expect(storedUnder(idOf('Imported Plan')!)).toHaveLength(withSnapshot ? 3 : 2);
+        expect(syncErrorNow()).toBeNull();
+      });
+  });
+
   it('VW1: deleting a project listed above a viewer\'s project: the delete is saved, and later saves succeed', async () => {
     // Fails under: V's project-document part.
     seed({ editor: true, viewer: true });

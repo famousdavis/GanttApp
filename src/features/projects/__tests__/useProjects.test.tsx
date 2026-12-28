@@ -505,9 +505,7 @@ describe('useProjects', () => {
       expect(setSelectedProjectId).toHaveBeenCalledWith('p2');
     });
 
-    // v0.39.1: in the cloud, the save that deletes the project's document
-    // could land before the snapshot deletes, and the rules then refused them.
-    describe('removes the snapshots before the project', () => {
+    describe('deletes the stored data before the project leaves the page', () => {
       function renderWithStorage() {
         return renderHook(() => {
           const projects = useProjects();
@@ -517,13 +515,13 @@ describe('useProjects', () => {
         }, { wrapper });
       }
 
-      it('keeps the project, on screen and stored, until its snapshots are removed', async () => {
+      it('keeps the project, on screen and stored, until its stored data is deleted', async () => {
         seedData({ projects: [makeProject({ id: 'p1' }), makeProject({ id: 'p2', name: 'Second' })], releases: [] });
         const { result } = renderWithStorage();
         await waitFor(() => expect(result.current.data.projects.length).toBe(2));
         let finish: () => void = () => {};
-        vi.spyOn(result.current.storage, 'deleteSnapshotsForProject')
-          .mockReturnValue(new Promise(resolve => { finish = () => resolve([]); }));
+        vi.spyOn(result.current.storage, 'deleteProject')
+          .mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
 
         let done: Promise<boolean> = Promise.resolve(false);
         act(() => { done = result.current.deleteProject('p1', 'p2', vi.fn()); });
@@ -537,13 +535,13 @@ describe('useProjects', () => {
         expect(JSON.parse(localStorage.getItem('ganttAppData')!).projects).toHaveLength(1);
       });
 
-      it('keeps a change made while the snapshots were being removed', async () => {
+      it('keeps a change made while the project was being deleted', async () => {
         seedData({ projects: [makeProject({ id: 'p1' }), makeProject({ id: 'p2', name: 'Second' })], releases: [] });
         const { result } = renderWithStorage();
         await waitFor(() => expect(result.current.data.projects.length).toBe(2));
         let finish: () => void = () => {};
-        vi.spyOn(result.current.storage, 'deleteSnapshotsForProject')
-          .mockReturnValue(new Promise(resolve => { finish = () => resolve([]); }));
+        vi.spyOn(result.current.storage, 'deleteProject')
+          .mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
 
         let done: Promise<boolean> = Promise.resolve(false);
         act(() => { done = result.current.deleteProject('p1', 'p2', vi.fn()); });

@@ -259,7 +259,7 @@ describe('ARCHITECTURE.md - live interface docs are not collateral damage', () =
    * search to delete them while believing they are fixing the doc's accuracy.
    */
   it('still documents the GanttStorageService snapshot methods', () => {
-    const box = 'addSnapshot, deleteSnapshot, deleteSnapshotsForProject';
+    const box = 'addSnapshot, deleteSnapshot, deleteProject';
     expect(
       doc.includes(box),
       `ARCHITECTURE.md no longer lists "${box}" in its GanttStorageService box. ` +

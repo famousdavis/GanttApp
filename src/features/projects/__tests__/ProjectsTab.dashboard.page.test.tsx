@@ -268,12 +268,12 @@ describe('the Projects tab on the page', () => {
       await waitFor(() => expect(screen.getByRole('button', { name: 'New Project' })).toHaveFocus());
     });
 
-    // v0.39.1: the snapshots go first, so the tile stays until they are gone,
-    // and for good when they cannot be removed.
-    it('stays on the tile’s Delete while its snapshots are removed, and when that fails', async () => {
+    // The tile stays until the project's stored data is gone, and for good when
+    // that cannot be deleted.
+    it('stays on the tile’s Delete while the project is deleted, and when that fails', async () => {
       let fail: (e: unknown) => void = () => {};
       const pending = new Promise<never>((_resolve, reject) => { fail = reject; });
-      vi.spyOn(LocalGanttStorageService.prototype, 'deleteSnapshotsForProject').mockReturnValue(pending);
+      vi.spyOn(LocalGanttStorageService.prototype, 'deleteProject').mockReturnValue(pending);
       seed({ projects: projects('A', 'B') });
       await renderPage();
       tileButton('A', 'Delete project').focus();
@@ -286,7 +286,7 @@ describe('the Projects tab on the page', () => {
 
       fail(Object.assign(new Error('denied'), { code: 'permission-denied' }));
       await waitFor(() => expect(window.alert).toHaveBeenCalledWith(
-        'This project was not deleted, because its saved snapshots could not be removed. Permission denied. Please check your account access.'
+        'This project was not deleted. Permission denied. Please check your account access.'
       ));
       expect(storedNames()).toEqual(['A', 'B']);
       expect(tileButton('A', 'Delete project')).toHaveFocus();

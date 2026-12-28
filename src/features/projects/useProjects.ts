@@ -162,18 +162,10 @@ export function useProjects() {
   };
 
   /**
-   * Its snapshots are removed first, then the project. Resolves true once the
-   * project is gone, false when it was kept; `onRemoved` runs just before the
-   * project leaves the data, in the same tick.
-   *
-   * v0.39.1: the order was the other way round. In the cloud, the save that
-   * deletes the project's document (200 ms after the change) could land before
-   * the snapshot deletes, which first read every member project's snapshots;
-   * the rules check a snapshot delete by reading that document, so they
-   * refused it ("Project deleted, but its saved snapshots could not be
-   * removed. Permission denied."), and when the save landed even earlier the
-   * snapshots were left behind with no message. Now a failed snapshot delete
-   * leaves the project as it was, and the alert says so.
+   * Its stored data is deleted first, then it leaves the page. In the cloud that is the project, its releases and its
+   * snapshots, all or none; if it cannot be done, the project stays as it was, and the alert says so. Resolves true
+   * once the project is gone, false when it was kept; `onRemoved` runs just before the project leaves the data, in the
+   * same tick.
    */
   const deleteProject = async (
     id: string,
@@ -189,12 +181,10 @@ export function useProjects() {
       return false;
     }
     try {
-      await storage.deleteSnapshotsForProject(id);
+      await storage.deleteProject(id);
     } catch (error) {
-      console.error('Failed to delete project snapshots:', error);
-      alert(isCloudDataNotLoadedError(error)
-        ? cloudRefusal(NOT_DELETED)
-        : `This project was not deleted, because its saved snapshots could not be removed. ${sanitizeFirebaseError(error)}`);
+      console.error('Failed to delete the project:', sanitizeFirebaseError(error));
+      alert(isCloudDataNotLoadedError(error) ? cloudRefusal(NOT_DELETED) : `${NOT_DELETED} ${sanitizeFirebaseError(error)}`);
       return false;
     }
     onRemoved?.();

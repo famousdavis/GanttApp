@@ -1406,7 +1406,7 @@ describe('ProjectsTab in cloud mode, with its contexts stood in', () => {
       loadSnapshots: vi.fn(async () => []),
       loadSnapshotsStrict: vi.fn(async () => []),
       saveSnapshots: vi.fn(async () => {}),
-      deleteSnapshotsForProject: vi.fn(async () => []),
+      deleteProject: vi.fn(async () => {}),
       getProjectMembers: vi.fn(async (projectId: string) => [
         { uid: OWNER_UID, role: 'owner' as const, email: `owner-of-${projectId}@example.com` },
       ]),
@@ -1521,7 +1521,7 @@ describe('ProjectsTab in cloud mode, with its contexts stood in', () => {
       await screen.findByText('You left “Alpha”.');
       expect(storage.leaveProject).toHaveBeenCalledTimes(1);
       expect(storage.leaveProject).toHaveBeenCalledWith('p1');
-      expect(storage.deleteSnapshotsForProject).not.toHaveBeenCalled();
+      expect(storage.deleteProject).not.toHaveBeenCalled();
       expect(updateData).not.toHaveBeenCalled();
       expect(screen.getByText('You left “Alpha”.').closest('[role="status"]')).toBeTruthy();
       // Alpha was selected: the selection falls back to the first project shown.
@@ -1542,7 +1542,7 @@ describe('ProjectsTab in cloud mode, with its contexts stood in', () => {
       expect(screen.getByText(text).closest('[role="alert"]')).toBeTruthy();
       expect(document.body.textContent).not.toContain('Missing or insufficient permissions');
       expect(updateData).not.toHaveBeenCalled();
-      expect(storage.deleteSnapshotsForProject).not.toHaveBeenCalled();
+      expect(storage.deleteProject).not.toHaveBeenCalled();
       expect(setSelectedProjectId).not.toHaveBeenCalled();
       expect(leaveButton('Alpha')).toBeTruthy();
       expect(screen.queryByRole('dialog', { name: 'Leave this project?' })).toBeNull();

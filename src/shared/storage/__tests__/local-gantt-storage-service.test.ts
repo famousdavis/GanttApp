@@ -227,8 +227,8 @@ describe('LocalGanttStorageService', () => {
     });
   });
 
-  describe('deleteSnapshotsForProject', () => {
-    it('removes all snapshots for a project', async () => {
+  describe('deleteProject', () => {
+    it('removes all snapshots of the project, and no other', async () => {
       const snapshots = [
         makeSnapshot({ id: 'snap1', projectId: 'p1' }),
         makeSnapshot({ id: 'snap2', projectId: 'p1' }),
@@ -236,19 +236,18 @@ describe('LocalGanttStorageService', () => {
       ];
       localStorage.setItem('ganttAppSnapshots', JSON.stringify(snapshots));
 
-      const result = await service.deleteSnapshotsForProject('p1');
+      await service.deleteProject('p1');
 
-      expect(result).toHaveLength(1);
-      expect(result[0].projectId).toBe('p2');
+      expect((await service.loadSnapshots()).map((s) => s.id)).toEqual(['snap3']);
     });
 
-    it('returns all snapshots when project has none', async () => {
+    it('keeps every snapshot when the project has none', async () => {
       const snapshots = [makeSnapshot({ id: 'snap1', projectId: 'p1' })];
       localStorage.setItem('ganttAppSnapshots', JSON.stringify(snapshots));
 
-      const result = await service.deleteSnapshotsForProject('p99');
+      await service.deleteProject('p99');
 
-      expect(result).toHaveLength(1);
+      expect(await service.loadSnapshots()).toHaveLength(1);
     });
   });
 });

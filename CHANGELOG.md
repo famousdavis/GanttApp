@@ -1,5 +1,14 @@
 # Change Log
 
+## Version 0.40.5 (2026-12-28)
+
+### Changed
+
+- **Deleting a project from your account also deletes its releases and saved snapshots.** If that can't be done, the project stays, and GanttApp tells you why.
+- **Importing a file that replaces a project does the same** for the project it replaces.
+
+If a GanttApp tab has been open since before this release, reload it.
+
 ## Version 0.40.4 (2026-12-27)
 
 ### Security

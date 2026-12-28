@@ -15,6 +15,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '0.40.5',
+    date: 'December 28, 2026',
+    items: [
+      <><strong>Changed</strong> &mdash; Deleting a project from your account also deletes its releases and saved snapshots. If that can&apos;t be done, the project stays, and GanttApp tells you why.</>,
+      <><strong>Changed</strong> &mdash; Importing a file that replaces a project does the same for the project it replaces.</>,
+      <>If a GanttApp tab has been open since before this release, reload it.</>,
+    ],
+  },
+  {
     version: '0.40.4',
     date: 'December 27, 2026',
     items: [

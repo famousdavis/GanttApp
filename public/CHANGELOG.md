@@ -85,7 +85,7 @@ If a GanttApp tab has been open since before this release, reload it.
 
 ### Fixed
 
-- **Deleting a project while signed in to Cloud Storage no longer reports "Project deleted, but its saved snapshots could not be removed. Permission denied."** The project's saved snapshots are now removed first, and the project after them. Before, the project could reach the cloud first. The security rules check a snapshot delete against its project, so once the project was gone they refused it. When the project got there earlier still, its snapshots could be left behind in the cloud with no message. Snapshots left behind like this cannot be opened or listed by anyone, and they do not count toward the 100-snapshot limit.
+- **Deleting a project while signed in to Cloud Storage no longer reports "Project deleted, but its saved snapshots could not be removed. Permission denied."** The project's saved snapshots are now removed first, and the project after them. Before, the project could reach the cloud first. The security rules check a snapshot delete against its project, so once the project was gone they refused it. When the project got there earlier still, its snapshots could be left behind in the cloud with no message. Snapshots left behind like this do not count toward the 100-snapshot limit. (Corrected December 28, 2026: this entry used to say that no one could open them. That was wrong. See the GanttApp advisory at spertsuite.com/security.)
 
 ### Changed
 

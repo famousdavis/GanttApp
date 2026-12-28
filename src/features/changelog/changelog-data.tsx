@@ -15,6 +15,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '0.40.4',
+    date: 'December 27, 2026',
+    items: [
+      <><strong>Security</strong> &mdash; Updated packages with published security advisories. Nothing changes in how the app looks or works, and none of these packages is in the code your browser loads. All were published more than 60 days ago.</>,
+      <><strong>Security</strong> &mdash; protobufjs 7.6.6 (was 7.6.5), which Firebase uses on the server, fixes two advisories.</>,
+      <><strong>Security</strong> &mdash; Vitest 4.1.12 (was 4.1.5), undici 7.30.1 (was 7.29.1), zod 4.6.7 (was 4.4.3), fast-uri 3.1.9 (was 3.1.8) and qs 6.17.1 (was 6.15.1), used only to test and check the app, fix 19 more.</>,
+      <><strong>Changed</strong> &mdash; @testing-library/jest-dom 7.0.1 (was 6.10.0) and @types/node 24.19.2 (was 24.19.1), used only in development.</>,
+    ],
+  },
+  {
     version: '0.40.3',
     date: 'December 26, 2026',
     items: [

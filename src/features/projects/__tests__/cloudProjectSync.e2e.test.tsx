@@ -1614,6 +1614,29 @@ describe('a project created in a cloud session that loaded normally, end to end'
         expect(storedUnder(idOf('Imported Plan')!)).toHaveLength(withSnapshot ? 3 : 2);
         expect(syncErrorNow()).toBeNull();
       });
+
+    it('a Replace All beside a project someone else owns: that one stays theirs, whole, and each save says it could not all be done, but the rest and every later edit are stored', async () => {
+      seed({ viewer: true });
+      await openCloud();
+      const theirs = storedUnder('p4');
+      await replaceAllWith(allProjectsFile([IMP1], false));
+      await wait(900);
+      const imported = idOf('Imported Plan')!;
+      const refused = 'Cloud sync error: Permission denied. Please check your account access.';
+
+      expect(syncErrorNow()).toBe(refused);
+      expect(storedUnder('p4')).toEqual(theirs);
+      expect([...storedUnder('p1'), ...storedUnder('p2')]).toEqual([]);
+
+      const releaseId = probe.current!.data.releases[0].id;
+      for (const name of ['Edit one', 'Edit two']) {
+        act$(() => probe.current!.renameRelease(releaseId, name));
+        await wait(600);
+        expect(cloudReleaseName(imported, releaseId)).toBe(name);
+        expect(syncErrorNow()).toBe(refused);
+      }
+      expect(storedUnder('p4')).toEqual(theirs);
+    });
   });
 
   it('VW1: deleting a project listed above a viewer\'s project: the delete is saved, and later saves succeed', async () => {

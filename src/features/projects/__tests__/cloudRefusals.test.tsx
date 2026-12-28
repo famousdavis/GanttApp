@@ -42,7 +42,7 @@ function cloudStorage(canWrite: boolean, overrides: Record<string, unknown> = {}
     loadSnapshots: vi.fn(async () => [snapshot('s1', 'p1')]),
     loadSnapshotsStrict: vi.fn(async () => [snapshot('s1', 'p1')]),
     saveSnapshots: vi.fn(async (_s: Snapshot[]) => {}),
-    deleteSnapshotsForProject: vi.fn(async (_id: string) => [] as Snapshot[]),
+    deleteProject: vi.fn(async (_id: string) => {}),
     ...overrides,
   };
 }
@@ -70,7 +70,7 @@ describe('projects in a cloud session whose data never loaded', () => {
     await act(() => result.current.deleteProject('p1', 'p1', setSelected));
 
     expect(ctx.updateData).not.toHaveBeenCalled();
-    expect(storage.deleteSnapshotsForProject).not.toHaveBeenCalled();
+    expect(storage.deleteProject).not.toHaveBeenCalled();
     expect(setSelected).not.toHaveBeenCalled();
     expect(alertSpy).toHaveBeenCalledWith(`This project was not deleted. ${REASON}`);
   });
@@ -114,8 +114,8 @@ describe('projects in a cloud session whose data never loaded', () => {
     expect(alertSpy).not.toHaveBeenCalled();
   });
 
-  it('says a delete did not happen when the snapshot delete is refused', async () => {
-    ctx.storage = cloudStorage(true, { deleteSnapshotsForProject: vi.fn(async () => { throw refusal(); }) });
+  it('says a delete did not happen when the storage refuses it', async () => {
+    ctx.storage = cloudStorage(true, { deleteProject: vi.fn(async () => { throw refusal(); }) });
     const { result } = renderHook(() => useProjects());
 
     await act(() => result.current.deleteProject('p1', '', vi.fn()));

@@ -3,7 +3,7 @@
 // See LICENSE file in the project root for full license text.
 
 // Firestore save executor — extracted from FirestoreGanttStorageServiceImpl.
-// Handles the two-phase commit (a batch, then a transaction) and diff-based saves.
+// Handles the phases of a save (a batch, a transaction, then the project deletes) and diff-based saves.
 
 import type { AppData } from '../types/app';
 import type { Project, Release } from '../types/models';
@@ -11,6 +11,7 @@ import type { ChangeLogEntry, FirestoreProjectMeta } from '../types/firestore';
 import type { Firestore, Transaction } from 'firebase/firestore';
 import { deleteField, doc, writeBatch } from 'firebase/firestore';
 import { runCloudTransaction } from './cloud-transaction';
+import { deleteCloudProject } from './delete-project';
 import {
   projectToFirestoreMeta,
   releaseToFirestore,
@@ -219,26 +220,6 @@ function writeExistingProject(ctx: Phase2, plan: ExistingPlan, existingMeta: Fir
 }
 
 /**
- * Of the projects this page deleted, those the account still holds. One it no
- * longer holds was deleted elsewhere first, or this user was removed: the
- * rules refuse to read it, and would refuse its delete and with it the whole
- * save, every later one too. Its listener stopped when it left the page, so no
- * refusal there would say so. No delete is sent for it, and it leaves the
- * baseline with this save.
- */
-async function stillHeld(tx: Transaction, db: Firestore, removed: Project[]): Promise<string[]> {
-  const held = await Promise.all(removed.map(async ({ id }) => {
-    try {
-      return (await tx.get(doc(db, `ganttapp_projects/${id}`))).exists() ? id : null;
-    } catch (error) {
-      if ((error as { code?: unknown } | null)?.code === 'permission-denied') return null;
-      throw error;
-    }
-  }));
-  return held.filter((id): id is string => id !== null);
-}
-
-/**
  * Phase 2, run as one transaction, so each project document it updates is
  * the one the server holds when the write lands: a change made meanwhile by
  * anyone (another device, the project's owner, the admin tool) makes
@@ -263,8 +244,6 @@ async function runPhase2(
     const snap = await tx.get(doc(db, `ganttapp_projects/${plan.project.id}`));
     return snap.exists() ? (snap.data() as FirestoreProjectMeta) : null;
   }));
-  const currProjectIdSet = new Set(data.projects.map(p => p.id));
-  const toDelete = await stillHeld(tx, db, prev.projects.filter(p => !currProjectIdSet.has(p.id)));
 
   data.projects.forEach((project, index) => {
     const plan = plans[index];
@@ -273,28 +252,32 @@ async function runPhase2(
     else if (plan) writeExistingProject(ctx, plan, metas[index]);
   });
 
-  toDelete.forEach((id) => {
-    // Subcollections (releases, snapshots) are not deleted with the
-    // document: they become orphaned but harmless. deleteProject (useProjects)
-    // removes the snapshots itself, before the project leaves the data,
-    // because the rules refuse a snapshot delete once this document is gone
-    // (v0.39.1).
-    tx.delete(doc(db, `ganttapp_projects/${id}`));
-  });
-
   const settings = settingsWrite(prev, data);
   if (settings) tx.set(doc(db, `ganttapp_settings/${uid}`), settings.data, { mergeFields: settings.fields });
   return ctx.skipped;
 }
 
 /**
- * Execute a diff-based save to Firestore in two phases.
+ * Phase 3: delete each project this save's data no longer holds, with its releases and snapshots, each on its own. One
+ * that cannot be deleted does not keep the next from being deleted; the first failure is then the save's.
+ */
+async function deleteLeaving(db: Firestore, uid: string, leaving: Project[]): Promise<void> {
+  const failures: unknown[] = [];
+  for (const { id } of leaving) {
+    await deleteCloudProject(db, uid, id).catch((error) => { failures.push(error); });
+  }
+  if (failures.length > 0) throw failures[0];
+}
+
+/**
+ * Execute a diff-based save to Firestore in three phases.
  *
  * Phase 1: Create new project documents, in a batch committed first: the
  *          rules of a project's releases read the project document as it
  *          was before the write that adds them, so it must already exist.
- * Phase 2: All other operations (updates, releases, deletions, settings), in
- *          one transaction (see runPhase2).
+ * Phase 2: Updates, releases and settings, in one transaction (see runPhase2).
+ * Phase 3: Project deletes (see deleteLeaving). Last, so that a project an
+ *          import replaces goes only once its replacement is saved.
  *
  * `lastSavedState` is what the cloud held at the last load or save. It is
  * required: against nothing, every project would be written as new (a full
@@ -305,6 +288,11 @@ async function runPhase2(
  * as held by the cloud. Otherwise the next save, compared with a baseline
  * that lacks them, would create them again: a full set() that drops every
  * member added since and resets the change log (G1b).
+ *
+ * `onContentSaved` is told, when phase 3 has something to delete, what the
+ * cloud holds before it: `data`, and the projects still to be deleted. A caller
+ * whose phase 3 then fails compares the next save with that, so it deletes them
+ * and does not write the rest again over whatever has changed since.
  *
  * Nothing is written under a project this user may only view; each such
  * project with a change is pushed onto `skipped`, when given. A project
@@ -319,7 +307,8 @@ export async function executeFirestoreSave(
   data: AppData,
   lastSavedState: AppData,
   skipped?: ViewerSkip[],
-  onNewProjectsCommitted?: (projects: Project[]) => void
+  onNewProjectsCommitted?: (projects: Project[]) => void,
+  onContentSaved?: (held: AppData) => void
 ): Promise<AppData> {
   const prev = lastSavedState;
   const prevProjectIdList = prev.projects.map(p => p.id);
@@ -349,5 +338,17 @@ export async function executeFirestoreSave(
   // are the save's.
   const phase2Skipped = await runCloudTransaction(db, (tx) => runPhase2(db, uid, data, prev, newProjectIds, tx));
   skipped?.push(...phase2Skipped);
-  return structuredClone(data);
+  const saved = structuredClone(data);
+
+  const staying = new Set(data.projects.map(p => p.id));
+  const leaving = prev.projects.filter(p => !staying.has(p.id));
+  if (leaving.length > 0) {
+    onContentSaved?.({
+      ...saved,
+      projects: [...saved.projects, ...leaving],
+      releases: [...saved.releases, ...prev.releases.filter(r => leaving.some(p => p.id === r.projectId))],
+    });
+    await deleteLeaving(db, uid, leaving);
+  }
+  return saved;
 }

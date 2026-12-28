@@ -69,7 +69,7 @@ export interface GanttStorageService {
   /**
    * Add or replace these snapshots, remove those, and change no other. Cloud:
    * throws as saveSnapshots does. A removed one whose project is leaving the
-   * account with the same change is left there, unseen.
+   * account with the same change goes with the project.
    */
   changeSnapshots(add: Snapshot[], remove?: Snapshot[]): Promise<void>;
 
@@ -82,8 +82,14 @@ export interface GanttStorageService {
   /** Delete a snapshot by ID. Returns updated list. */
   deleteSnapshot(snapshotId: string): Promise<Snapshot[]>;
 
-  /** Delete all snapshots for a project. Returns updated list. */
-  deleteSnapshotsForProject(projectId: string): Promise<Snapshot[]>;
+  /**
+   * Delete a project's stored data, before the page takes the project off the
+   * screen. Cloud: the project, its releases and its snapshots, all or none;
+   * rejects, with nothing changed, when that cannot be done (a project with
+   * hundreds of releases goes in parts, itself last). Local: its snapshots; the
+   * project and its releases leave with the page's next save.
+   */
+  deleteProject(projectId: string): Promise<void>;
 
   /**
    * Cancel any pending debounced save without executing it. Pending edits

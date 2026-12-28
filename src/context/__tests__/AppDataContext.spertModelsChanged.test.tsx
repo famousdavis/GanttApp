@@ -45,7 +45,7 @@ const mockStorageHandle: { storage: any; mode: 'cloud' | 'local' } = {
     saveSnapshots: mockSaveSnapshots,
     addSnapshot: vi.fn(),
     deleteSnapshot: vi.fn(),
-    deleteSnapshotsForProject: vi.fn(),
+    deleteProject: vi.fn(),
     // CloudGanttStorageService methods consumed by AppDataContext:
     subscribeToProject: mockSubscribeToProject,
     cancelPendingSaves: vi.fn(),

@@ -26,6 +26,9 @@ const fs = vi.hoisted(() => {
 vi.mock('firebase/firestore', () => ({
   doc: (_db: unknown, path: string) => ({ path }),
   getDoc: (ref: { path: string }) => fs.getDoc(ref),
+  collection: (_db: unknown, path: string) => ({ path }),
+  // Nothing is stored under a project here; deleteProject.test.ts has what a project delete takes with it.
+  getDocs: async () => ({ docs: [] }),
   deleteField: () => ({ deleteField: true }),
   writeBatch: () => {
     const batch = fs.nextBatch();
@@ -415,9 +418,11 @@ describe('firestore-save-executor', () => {
       expect(deletes()).toEqual(['ganttapp_projects/p1/releases/r2']);
     });
 
-    it('deletes a project that was removed', async () => {
+    it('deletes a project that was removed, after everything else is committed', async () => {
+      fs.stored.set('ganttapp_projects/p2', { ...storedMeta('p2', 'Beta'), members: { [UID]: 'owner' } });
       await executeFirestoreSave(db, UID, state([alpha]), state([alpha, { id: 'p2', name: 'Beta' }]));
       expect(deletes()).toEqual(['ganttapp_projects/p2']);
+      expect(fs.log.map(e => e.op)).toEqual(['commit', 'delete', 'commit']);
     });
 
     it('writes the settings document only when a setting changed', async () => {
@@ -637,10 +642,11 @@ describe('executeFirestoreSave — the viewer guard (V)', () => {
     expect(writesUnder('pe')).toEqual(['update ganttapp_projects/pe']);
   });
 
-  it('never skips the delete of a viewer\'s project', async () => {
-    // A control: a project delete the rules refuse still fails, as today.
-    await executeFirestoreSave(db, UID, { projects: [mine], releases: [] }, { projects: [mine, viewed], releases: [] });
-    expect(writesUnder('pv')).toEqual(['delete ganttapp_projects/pv']);
+  it('never skips the delete of a viewer\'s project: it fails the save, and writes nothing under it', async () => {
+    // A control: a project delete the rules would refuse is never passed over in silence.
+    await expect(executeFirestoreSave(db, UID, { projects: [mine], releases: [] }, { projects: [mine, viewed], releases: [] }))
+      .rejects.toMatchObject({ code: 'permission-denied' });
+    expect(writesUnder('pv')).toEqual([]);
   });
 
   it('writes no release set in a viewer\'s project: neither a change nor an addition', async () => {

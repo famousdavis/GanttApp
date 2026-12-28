@@ -125,11 +125,10 @@ export class LocalGanttStorageService implements GanttStorageService {
     return filtered;
   }
 
-  async deleteSnapshotsForProject(projectId: string): Promise<Snapshot[]> {
+  // The project and its releases leave with the page's next save.
+  async deleteProject(projectId: string): Promise<void> {
     const all = await this.loadSnapshots();
-    const filtered = all.filter(s => s.projectId !== projectId);
-    await this.saveSnapshots(filtered);
-    return filtered;
+    await this.saveSnapshots(all.filter(s => s.projectId !== projectId));
   }
 
   // No-op: local mode has no debounce. Present to satisfy the interface

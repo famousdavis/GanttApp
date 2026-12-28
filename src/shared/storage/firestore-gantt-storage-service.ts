@@ -42,6 +42,7 @@ import {
 import { sanitizeFirebaseError } from '../utils/validation';
 import { cloudOrder, type CloudSetAsideReport } from '../utils/cloud-load-guards';
 import { noteCloudSetAside, clearCloudSetAsideNotices } from './cloud-load-notices';
+import { deleteCloudProject } from './delete-project';
 import { executeFirestoreSave, type ViewerSkip } from './firestore-save-executor';
 import { unsentChangesOf, type UnsentChanges } from './unsent-changes';
 import { unsentReleaseIds } from './unsent-release-changes';
@@ -115,6 +116,8 @@ interface InFlightSave {
   created: Project[];
   /** Those a save sent beside it, at a close, created. Its own data may lack them. */
   createdBeside: Project[];
+  /** What the cloud holds once all but its project deletes has landed, when it has any. */
+  content: AppData | null;
   /** v0.39.3: the load it was diffed against (`loads` when it was captured). */
   load: number;
   /** Sent at a close while another save was in flight: its data stays queued too (see executeSave). */
@@ -307,8 +310,11 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
   private lastDelivered = new Map<string, Release[]>();
   // v0.38.3 (A-01): projects with a Leave in flight. No save runs while any
   // leave is in flight: its data waits, queued, and goes when the leave settles.
+  // A project being deleted is here too, and in `deleting`: the page takes it
+  // off the screen itself, so its listener's refusal does not.
   private leaving = new Set<string>();
-  // v0.38.3 (A-01): projects evicted here, by a Leave or a revoke. Every save
+  private deleting = new Set<string>();
+  // v0.38.3 (A-01): projects evicted here, by a Leave or a revoke, or deleted by the Delete button. Every save
   // leaves them out until a load brings them back (the owner added this user
   // again). Between the eviction and React applying the revoke event, the
   // screen's data still holds the project while the baseline does not, so a
@@ -518,7 +524,7 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
   }
 
   /**
-   * Every snapshot write runs here: it counts as unsent until it is answered,
+   * Every snapshot write, and the Delete button's project delete, runs here: it counts as unsent until it is answered,
    * and it ends with the session, because a write (or a wait for a save) of an
    * ended Firestore instance never settles.
    */
@@ -550,7 +556,11 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     const batch = writeBatch(this.db);
 
     const memberDocs = await this.listMemberProjects();
+    // Those of a project the same change removes go with it, in the save that deletes it. If that save landed first,
+    // the rules would refuse them here, and everything else in the batch with them.
+    const now = new Set((this.newestData() ?? this.lastSavedState)?.projects.map(p => p.id));
     for (const projectDoc of memberDocs) {
+      if (this.holdsInBaseline(projectDoc.id) && !now.has(projectDoc.id)) continue;
       const existingSnaps = await getDocs(
         collection(this.db, `ganttapp_projects/${projectDoc.id}/snapshots`)
       );
@@ -572,9 +582,10 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
   changeSnapshots(add: Snapshot[], remove: Snapshot[] = []): Promise<void> {
     return this.snapshotWrite(async () => {
       await this.waitForFirstSaves(add.map(s => s.projectId));
-      // One whose project is leaving with the same change is not deleted: the
-      // rules refuse it once the project's document is gone, and everything
-      // else in the batch with it.
+      // One whose project is leaving with the same change is not deleted here:
+      // it goes with the project, in the save that deletes that. The rules
+      // refuse it once the project's document is gone, and everything else in
+      // the batch with it.
       const now = this.newestData() ?? this.lastSavedState;
       const staying = new Set(now?.projects.map(p => p.id));
       const deletes = remove.filter(s => staying.has(s.projectId));
@@ -615,13 +626,23 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     });
   }
 
-  deleteSnapshotsForProject(projectId: string): Promise<Snapshot[]> {
+  /**
+   * The project goes with its releases and snapshots, or stays whole (see delete-project.ts). As for a Leave, every
+   * save waits meanwhile. Deleted, it leaves every cache here, so no save writes it again from data the page still
+   * holds; the page then takes it off the screen.
+   */
+  deleteProject(projectId: string): Promise<void> {
     return this.snapshotWrite(async () => {
-      const all = await this.loadSnapshots();
-      const batch = writeBatch(this.db);
-      all.filter(s => s.projectId === projectId).forEach(s => batch.delete(this.snapshotRef(s)));
-      await batch.commit();
-      return all.filter(s => s.projectId !== projectId);
+      this.deleting.add(projectId);
+      try {
+        await this.whileSavesHeld(
+          projectId,
+          () => deleteCloudProject(this.db, this.uid, projectId),
+          () => this.forget(projectId),
+        );
+      } finally {
+        this.deleting.delete(projectId);
+      }
     });
   }
 
@@ -692,7 +713,7 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
         if (deniedCode === 'permission-denied' && (this.leaving.has(projectId) || this.gone.has(projectId))) {
           unsubscribe();
           this.unsubscribers = this.unsubscribers.filter(u => u !== unsubscribe);
-          this.evict(projectId);
+          if (!this.deleting.has(projectId)) this.evict(projectId);
           return;
         }
         console.error('Project subscription error:', message);
@@ -737,22 +758,32 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
 
   async leaveProject(projectId: string): Promise<void> {
     if (this.disposed) throw new Error('This cloud session has ended.');
-    // Before the write: hold every save, and let any save already in flight
-    // settle, so nothing reaches the server for this project after the Leave
-    // (the rules would refuse it, and the whole save with it).
+    // After it: the project leaves every cache here and the screen, as a
+    // revoke does, with no cloud delete.
+    await this.whileSavesHeld(
+      projectId,
+      () => leaveProjectFn(this.db, this.uid, projectId),
+      () => this.evict(projectId, true),
+    );
+  }
+
+  /**
+   * Runs `write`, which takes the project out of this user's account (a Leave, a delete), then `after`. Before it:
+   * hold every save, and let any save already in flight settle, so nothing reaches the server for this project after
+   * it (the rules would refuse it, and the whole save with it). Then the held save, without the project, goes. If
+   * `write` is refused, `after` does not run, the held save goes as it was, and nothing else has changed.
+   */
+  private async whileSavesHeld(projectId: string, write: () => Promise<void>, after: () => void): Promise<void> {
     this.leaving.add(projectId);
     this.holdSaves();
-    let left = false;
+    let done = false;
     try {
       await Promise.all(Array.from(this.inFlight, save => save.settled));
-      await leaveProjectFn(this.db, this.uid, projectId);
-      left = true;
+      await write();
+      done = true;
     } finally {
       this.leaving.delete(projectId);
-      // After it: the project leaves every cache here and the screen, as a
-      // revoke does, with no cloud delete; the held save, without it, goes.
-      // Refused: the held save goes as it was, and nothing else changed.
-      if (left) this.evict(projectId, true);
+      if (done) after();
       this.releaseSaves();
       this.notifySettle();
     }
@@ -1013,6 +1044,7 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     this.deferred.clear();
     this.lastDelivered.clear();
     this.leaving.clear();
+    this.deleting.clear();
     this.gone.clear();
     // v0.29.10: the notices named this account's projects.
     clearCloudSetAsideNotices();
@@ -1078,6 +1110,23 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
   private evict(projectId: string, byChoice = this.leaving.has(projectId)): void {
     if (this.gone.has(projectId)) return;
     const lost = !byChoice && this.unsentChanges().projects.some(p => p.project.id === projectId);
+    this.forget(projectId);
+    // v0.40.0: a save refused for this project (changed here after it was
+    // deleted or left elsewhere) is never retried, and would hold up every
+    // other change in it. Without the project, it goes.
+    this.releaseSaves();
+
+    // Notify AppDataContext and useSnapshots to evict in-memory state.
+    // Event name is 'ganttapp:' prefixed — app-scoped, not suite-wide.
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('ganttapp:project-revoked', { detail: { projectId, lost } }),
+      );
+    }
+  }
+
+  /** The project leaves this service's caches, and no save writes it again until a load brings it back. */
+  private forget(projectId: string): void {
     this.gone.set(projectId, this.loadsBegun);
     // v0.27.0 (Pass 5, I2): prune driver state BEFORE dispatching the
     // eviction event. Without this, the next executeFirestoreSave diff
@@ -1103,18 +1152,6 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     if (this.pendingData) this.pendingData = withoutProjects(this.pendingData, without);
     if (this.heldData) this.heldData = withoutProjects(this.heldData, without);
     this.added.delete(projectId);
-    // v0.40.0: a save refused for this project (changed here after it was
-    // deleted or left elsewhere) is never retried, and would hold up every
-    // other change in it. Without the project, it goes.
-    this.releaseSaves();
-
-    // Notify AppDataContext and useSnapshots to evict in-memory state.
-    // Event name is 'ganttapp:' prefixed — app-scoped, not suite-wide.
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('ganttapp:project-revoked', { detail: { projectId, lost } }),
-      );
-    }
   }
 
   /** Whether a Leave or a move holds every save back. A move waiting for an import does not yet. */
@@ -1324,7 +1361,8 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     let settle!: () => void;
     const settled = new Promise<void>((resolve) => { settle = resolve; });
     const save: InFlightSave = {
-      data, pruned: new Set(), created: [], createdBeside: [], load: this.loads, beside, requeued: false, settled, settle,
+      data, pruned: new Set(), created: [], createdBeside: [], content: null, load: this.loads, beside, requeued: false,
+      settled, settle,
     };
     this.inFlight.add(save);
     try {
@@ -1334,6 +1372,7 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
           save.created = created;
           if (beside) this.inFlight.forEach((other) => { if (other !== save) other.createdBeside.push(...created); });
         },
+        (held) => { save.content = held; },
       );
       this.saveLanded(save, saved, this.viewerChangeSkipped(skipped, data, baseline));
     } catch (error) {
@@ -1355,11 +1394,7 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     // proves nothing about which of the two landed last, so it does not move
     // the baseline: the queue still holds its data, and goes again.
     if (save.beside) this.adoptCreated(save);
-    else if (save.load === this.loads) {
-      const held = withCreatedProjects(saved, save.createdBeside);
-      this.lastSavedState = this.withAdded(withoutProjects(held, save.pruned));
-      this.lastLoad = null; // the baseline is now this save's
-    }
+    else this.adoptSaved(save, saved);
     this.retryAttempts = 0;
     this.resent = false;
     this.landedListeners.forEach(cb => cb());
@@ -1367,6 +1402,14 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     // Clears any prior surfaced error after a successful recovery save,
     // unless the save skipped a viewer's own change (R53).
     this.report(viewerSkipped ? VIEWER_CHANGE_NOT_SAVED_MESSAGE : null);
+  }
+
+  /** `held`, what the cloud holds of this save, is what the next one is compared with. */
+  private adoptSaved(save: InFlightSave, held: AppData): void {
+    if (save.load !== this.loads) return;
+    const all = withCreatedProjects(held, save.createdBeside);
+    this.lastSavedState = this.withAdded(withoutProjects(all, save.pruned));
+    this.lastLoad = null; // the baseline is now this save's
   }
 
   private saveFailed(save: InFlightSave, error: unknown): void {
@@ -1381,6 +1424,11 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
       // D: without the projects pruned while it was in flight.
       this.pendingData = withoutProjects(save.data, save.pruned);
       save.requeued = true;
+    }
+    // Only its project deletes failed: the rest is in the cloud, so the next save makes those deletes and no more.
+    if (save.content && !save.beside && !this.disposed) {
+      this.adoptSaved(save, save.content);
+      this.startDeferred();
     }
     this.adoptCreated(save);
     if (save.requeued && isRetryableSaveError(error)) this.scheduleRetry();

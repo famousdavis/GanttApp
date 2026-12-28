@@ -41,7 +41,7 @@ const {
       saveSnapshots: vi.fn().mockResolvedValue(undefined),
       addSnapshot: vi.fn().mockResolvedValue([]),
       deleteSnapshot: vi.fn().mockResolvedValue([]),
-      deleteSnapshotsForProject: vi.fn().mockResolvedValue([]),
+      deleteProject: vi.fn().mockResolvedValue(undefined),
       cancelPendingSaves: vi.fn(),
       dispose: vi.fn(),
       subscribeToProject: vi.fn().mockReturnValue(vi.fn()),

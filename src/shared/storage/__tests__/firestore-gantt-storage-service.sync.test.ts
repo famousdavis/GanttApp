@@ -316,24 +316,6 @@ describe('FirestoreGanttStorageServiceImpl — sync behaviour', () => {
       await expect(service.deleteSnapshot('no-such-id')).resolves.toEqual([expect.objectContaining({ id: 's1' })]);
       expect(fake.state.writes).toEqual([]);
     });
-
-    it("deletes only one project's snapshots, in one batch", async () => {
-      seedProject('p1', 'Alpha');
-      seedProject('p2', 'Beta');
-      seedSnapshot('p1', 's1');
-      seedSnapshot('p1', 's2');
-      seedSnapshot('p2', 's3');
-      await service.loadAppData();
-
-      const rest = await service.deleteSnapshotsForProject('p1');
-
-      expect(fake.state.commits).toBe(1);
-      expect(fake.state.writes.map((w) => [w.op, w.path])).toEqual([
-        ['delete', 'ganttapp_projects/p1/snapshots/s1'],
-        ['delete', 'ganttapp_projects/p1/snapshots/s2'],
-      ]);
-      expect(rest.map((s) => s.id)).toEqual(['s3']);
-    });
   });
 
   // A listener error that is NOT permission-denied (here, 'unavailable').
@@ -755,7 +737,7 @@ describe('FirestoreGanttStorageServiceImpl — no save before a load', () => {
     ['saveSnapshots', (s: FirestoreGanttStorageServiceImpl) => s.saveSnapshots([snapshot('s9', 'p1')])],
     ['addSnapshot', (s: FirestoreGanttStorageServiceImpl) => s.addSnapshot(snapshot('s9', 'p1'))],
     ['deleteSnapshot', (s: FirestoreGanttStorageServiceImpl) => s.deleteSnapshot('s1')],
-    ['deleteSnapshotsForProject', (s: FirestoreGanttStorageServiceImpl) => s.deleteSnapshotsForProject('p1')],
+    ['deleteProject', (s: FirestoreGanttStorageServiceImpl) => s.deleteProject('p1')],
   ] as const)('refuses %s before a load: it rejects with the not-loaded message and writes nothing', async (_name, write) => {
     seedProject('p1', 'Alpha');
     seedSnapshot('p1', 's1');
@@ -1227,14 +1209,12 @@ describe('FirestoreGanttStorageServiceImpl — new projects, revokes and snapsho
       expect(writePaths().filter((p) => p.includes('/snapshots/'))).toEqual([]);
     });
 
-    it('does not wait to delete', async () => {
-      // A control: a project the cloud never had has no snapshots there. (It
-      // fails under wrong-E, whose immediate save writes the project.)
+    it('a project deleted before its first save is never written', async () => {
       seedProject('p1', 'Alpha');
       const loaded = (await service.loadAppData())!;
       await service.saveAppData(withProject(loaded, 'p9'));
-      const done = settled(service.deleteSnapshotsForProject('p9'));
-      await vi.advanceTimersByTimeAsync(0);
+      const done = settled(service.deleteProject('p9'));
+      await flushSave();
 
       expect(done).toEqual({ done: true, error: null });
       expect(writePaths().filter((p) => p.includes('p9'))).toEqual([]);

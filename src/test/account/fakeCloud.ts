@@ -11,7 +11,7 @@
 //   - a terminated instance refuses every call, its writes never settle, and a read in flight on it rejects `aborted`;
 //   - a commit sent with no answer (`holdCommits`, a stalled line) keeps the instance's `terminate()` from settling;
 //   - an answer to a transaction's commit that comes after the instance was terminated is still delivered
-//     (`beforeTransactionAnswer`; measured, v0.40.6: a success and a refusal, in Chrome with the SDK and the emulator);
+//     (`beforeTransactionAnswer`; measured in Chrome with firebase 12.19.0 and the emulator: a success and a refusal);
 //   - signOut reports `null` to the listeners BEFORE it resolves, once;
 //   - authStateReady() resolves only once auth has answered: after its first report to the listeners, as the SDK's does;
 //   - onSnapshot takes the optional options argument. A listener is NOT cut off when the document its rules read

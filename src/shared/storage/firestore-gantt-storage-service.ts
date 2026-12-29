@@ -1112,9 +1112,9 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
    * left it, so a change of theirs to it that goes with it is not reported.
    *
    * ⚠️ Never once the session has ended (v0.40.6). An ended Firestore instance
-   * still delivers the late answer to a Leave, and every page hears the event
-   * below: the project left the page of whoever had signed in since, and if
-   * they owned it, their next save deleted it from the account.
+   * still delivers the late answer to a Leave, and this page hears the event
+   * below whoever is signed in by then: the project left the next person's
+   * page, and if they owned it, their next save deleted it from the account.
    */
   private evict(projectId: string, byChoice = this.leaving.has(projectId)): void {
     if (this.disposed || this.gone.has(projectId)) return;

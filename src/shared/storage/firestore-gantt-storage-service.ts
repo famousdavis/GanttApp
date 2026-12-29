@@ -759,12 +759,13 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
   async leaveProject(projectId: string): Promise<void> {
     if (this.disposed) throw new Error('This cloud session has ended.');
     // After it: the project leaves every cache here and the screen, as a
-    // revoke does, with no cloud delete.
-    await this.whileSavesHeld(
+    // revoke does, with no cloud delete. Ended with the session (v0.40.6): an
+    // answer can come long after it, and the page is not this person's then.
+    await this.untilEnded(this.whileSavesHeld(
       projectId,
       () => leaveProjectFn(this.db, this.uid, projectId),
       () => this.evict(projectId, true),
-    );
+    ));
   }
 
   /**
@@ -963,7 +964,10 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
     this.heldData = null;
   }
 
-  /** `work`, or a SessionEndedError when the session ends first: a write of an ended Firestore instance never settles. */
+  /**
+   * `work`, or a SessionEndedError when the session ends first: a write of an ended Firestore instance never settles, and
+   * a transaction may be answered long after.
+   */
   private untilEnded<T>(work: Promise<T>): Promise<T> {
     work.catch(() => {});
     return Promise.race([work, this.ended.then((): never => { throw new SessionEndedError(); })]);
@@ -1106,9 +1110,14 @@ export class FirestoreGanttStorageServiceImpl implements CloudGanttStorageServic
    * a Leave, or a revoke (the listener's permission-denied). Idempotent: a
    * second call for the same project does nothing. `byChoice`: this person
    * left it, so a change of theirs to it that goes with it is not reported.
+   *
+   * ⚠️ Never once the session has ended (v0.40.6). An ended Firestore instance
+   * still delivers the late answer to a Leave, and every page hears the event
+   * below: the project left the page of whoever had signed in since, and if
+   * they owned it, their next save deleted it from the account.
    */
   private evict(projectId: string, byChoice = this.leaving.has(projectId)): void {
-    if (this.gone.has(projectId)) return;
+    if (this.disposed || this.gone.has(projectId)) return;
     const lost = !byChoice && this.unsentChanges().projects.some(p => p.project.id === projectId);
     this.forget(projectId);
     // v0.40.0: a save refused for this project (changed here after it was

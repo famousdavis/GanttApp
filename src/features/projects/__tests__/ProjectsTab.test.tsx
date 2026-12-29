@@ -10,6 +10,7 @@ import { StorageProvider } from '../../../context/StorageContext';
 import { AuthProvider } from '../../../context/AuthContext';
 import { ThemeProvider } from '../../../context/ThemeContext';
 import { ProjectsTab } from '../ProjectsTab';
+import { SessionEndedError } from '../../../shared/storage/cloud-data-not-loaded';
 import { AppData } from '../../../shared/types/app';
 import { Project, Release } from '../../../shared/types/models';
 
@@ -1546,6 +1547,18 @@ describe('ProjectsTab in cloud mode, with its contexts stood in', () => {
       expect(setSelectedProjectId).not.toHaveBeenCalled();
       expect(leaveButton('Alpha')).toBeTruthy();
       expect(screen.queryByRole('dialog', { name: 'Leave this project?' })).toBeNull();
+    });
+
+    it('a session that ends first is not a refusal: nothing is shown, and the selection stays (v0.40.6)', async () => {
+      const storage = withLeave(async () => { throw new SessionEndedError(); });
+      const { setSelectedProjectId } = renderCloudTab([SHARED], storage);
+      fireEvent.click(leaveButton('Alpha')!);
+      confirmLeave();
+
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Leave this project?' })).toBeNull());
+      expect(storage.leaveProject).toHaveBeenCalledTimes(1);
+      expect(document.body.textContent).not.toMatch(/You (left|couldn’t leave)/);
+      expect(setSelectedProjectId).not.toHaveBeenCalled();
     });
   });
 

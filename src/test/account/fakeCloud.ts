@@ -10,6 +10,8 @@
 //     an offline write never settles;
 //   - a terminated instance refuses every call, its writes never settle, and a read in flight on it rejects `aborted`;
 //   - a commit sent with no answer (`holdCommits`, a stalled line) keeps the instance's `terminate()` from settling;
+//   - an answer to a transaction's commit that comes after the instance was terminated is still delivered
+//     (`beforeTransactionAnswer`; measured, v0.40.6: a success and a refusal, in Chrome with the SDK and the emulator);
 //   - signOut reports `null` to the listeners BEFORE it resolves, once;
 //   - authStateReady() resolves only once auth has answered: after its first report to the listeners, as the SDK's does;
 //   - onSnapshot takes the optional options argument. A listener is NOT cut off when the document its rules read
@@ -42,6 +44,8 @@ export function createFakeCloud() {
     beforeRead: null as ((path: string) => Promise<void> | void) | null,
     /** Runs when a transaction has read and is about to commit, before the check that nothing it read has changed. */
     beforeTransactionCommit: null as (() => Promise<void> | void) | null,
+    /** Runs when the server has made or refused a transaction's commit, before the answer is given: a slow line. */
+    beforeTransactionAnswer: null as (() => Promise<void> | void) | null,
     /** Runs before a batch, a set or a delete is applied (not a transaction). */
     beforeWrite: null as ((paths: string[]) => Promise<void> | void) | null,
     /** Every commit is sent and gets no answer: it never settles, and nor does the end of its instance. */
@@ -149,7 +153,11 @@ export function createFakeCloud() {
     current: (path) => docs.get(path),
     commit: async (ops) => {
       if (ctl.tokenFails) throw coded(ctl.tokenFails);
-      return commit(i, ops);
+      try {
+        return await commit(i, ops);
+      } finally {
+        await ctl.beforeTransactionAnswer?.();
+      }
     },
     beforeCommit: () => ctl.beforeTransactionCommit?.(),
     isDeleteField: isDelete,
@@ -261,7 +269,7 @@ export function createFakeCloud() {
       providers.length = 0;
       nextUser = null;
       popupFails = null;
-      Object.assign(ctl, { online: true, failCommits: null, beforeRead: null, beforeTransactionCommit: null, beforeWrite: null, holdCommits: false, tokenFails: null });
+      Object.assign(ctl, { online: true, failCommits: null, beforeRead: null, beforeTransactionCommit: null, beforeTransactionAnswer: null, beforeWrite: null, holdCommits: false, tokenFails: null });
     },
     nextUser: (u: FakeUser | null) => { nextUser = u; popupFails = null; },
     failPopup: (code: string) => { popupFails = code; },

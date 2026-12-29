@@ -1530,6 +1530,43 @@ describe('FirestoreGanttStorageServiceImpl — Leave project (v0.38.3)', () => {
     });
   });
 
+  // v0.40.6: an ended Firestore instance still delivers a transaction's late answer, and by then the page may be another
+  // person's: the event would take the project off their screen, and their next save would delete it.
+  describe('answered after the session has ended (v0.40.6)', () => {
+    /** The Leave's commit is on its way when the session ends. */
+    async function leaveThenEnd() {
+      seedShared('p1', 'Shared');
+      await service.loadAppData();
+      const gate = hold();
+      fake.state.commitHook = gate.hook;
+      const leave = settled(service.leaveProject('p1'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(leave.done).toBe(false);
+      service.dispose();
+      await vi.advanceTimersByTimeAsync(0);
+      return { leave, gate };
+    }
+
+    it('the caller is told that the session ended, without waiting for the answer', async () => {
+      const { leave } = await leaveThenEnd();
+      expect(leave).toMatchObject({ done: true, error: { name: 'SessionEndedError' } });
+    });
+
+    it.each([['made', null], ['refused', 'permission-denied']])('%s: no revoke event, and nothing reported', async (_how, code) => {
+      const { leave, gate } = await leaveThenEnd();
+      if (code) fake.state.failCommits = () => coded(code);
+      gate.release();
+      await vi.advanceTimersByTimeAsync(0);
+      await flushSave();
+      // The control: the server did answer, either way.
+      expect(fake.state.docs.get('ganttapp_projects/p1')).toMatchObject({ members: code ? { u1: 'editor' } : { u2: 'owner' } });
+      expect(projectWrites('p1')).toHaveLength(code ? 0 : 1);
+      expect(revoked).toEqual([]);
+      expect(reported()).toEqual([]);
+      expect(leave.error).toMatchObject({ name: 'SessionEndedError' });
+    });
+  });
+
   it('after a revoke too, a save of data the screen still holds writes nothing for the project', async () => {
     seedShared('p1', 'Shared');
     seedProject('p2', 'Mine');

@@ -35,6 +35,11 @@ export class SessionEndedError extends Error {
   }
 }
 
+/** As isCloudDataNotLoadedError, below. */
+export function isSessionEndedError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'SessionEndedError';
+}
+
 /** Recognised by name, which holds whatever a compile target does to Error subclasses. */
 export function isCloudDataNotLoadedError(error: unknown): boolean {
   return error instanceof Error && error.name === 'CloudDataNotLoadedError';

@@ -35,6 +35,7 @@ import { TabType, Snapshot, Project } from '../../shared/types';
 import type { ThemeColors } from '../../shared/utils/theme';
 import type { CloudGanttStorageService } from '../../shared/storage';
 import { leaveRefusalReason } from '../../shared/storage/firestore-sharing';
+import { isSessionEndedError } from '../../shared/storage/cloud-data-not-loaded';
 
 interface ProjectsTabProps {
   selectedProjectId: string;
@@ -365,12 +366,15 @@ export function ProjectsTab({
   // writes, and evicts the project through ganttapp:project-revoked, as when
   // the owner removes a member. A refusal is always shown, never swallowed:
   // it is also what would show a rollback of the landing page's Leave rule.
+  // Once the session has ended there is nobody to tell (v0.40.6): not the
+  // next person, whose selection this would also change.
   const confirmLeave = async (project: Project) => {
     setLeaveInProgress(true);
     setLeaveBanner(null);
     try {
       await (storage as CloudGanttStorageService).leaveProject(project.id);
     } catch (error) {
+      if (isSessionEndedError(error)) return;
       pendingFocusRef.current = { kind: 'icon', projectId: project.id, label: 'Leave project' };
       setLeaveBanner({
         kind: 'error',

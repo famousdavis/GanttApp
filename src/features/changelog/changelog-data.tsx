@@ -15,6 +15,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '0.40.6',
+    date: 'December 29, 2026',
+    items: [
+      <><strong>Fixed</strong> &mdash; If the answer to &quot;Leave project&quot; comes after you&apos;ve signed out, it no longer affects whoever has signed in since. Before, in a rare case, the project could disappear from that person&apos;s page and, if they owned it, be deleted from their account.</>,
+      <>If a GanttApp tab has been open since before this release, reload it.</>,
+    ],
+  },
+  {
     version: '0.40.5',
     date: 'December 28, 2026',
     items: [

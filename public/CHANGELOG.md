@@ -1,5 +1,13 @@
 # Change Log
 
+## Version 0.40.6 (2026-12-29)
+
+### Fixed
+
+- **If the answer to "Leave project" comes after you've signed out, it no longer affects whoever has signed in since.** Before, in a rare case, the project could disappear from that person's page and, if they owned it, be deleted from their account.
+
+If a GanttApp tab has been open since before this release, reload it.
+
 ## Version 0.40.5 (2026-12-28)
 
 ### Changed
